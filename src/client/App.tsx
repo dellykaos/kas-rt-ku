@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type Settings } from './api';
+import { settingsPayloadFromForm, settingsToForm } from './settings-form';
 import { formatRupiah } from '../shared/domain.js';
 
 type AuthState = 'loading' | 'setup' | 'login' | 'authenticated';
@@ -190,21 +191,15 @@ function SettingsPage() {
     setMessage('');
     setError('');
     try {
-      const monthlyRupiah = Number(form.monthly_fee_rupiah.replace(/\D/g, ''));
-      const payload: Settings = {
-        billing_open_day: Number(form.billing_open_day),
-        due_day: Number(form.due_day),
-        book_cutoff_day: Number(form.book_cutoff_day),
-        monthly_fee_sen: monthlyRupiah * 100,
-        bca_account_no: form.bca_account_no,
-        bca_account_name: form.bca_account_name,
-        treasurer_name: form.treasurer_name,
-        deputy_name: form.deputy_name,
-        wa_reminder_template: form.wa_reminder_template
-      };
+      const parsed = settingsPayloadFromForm(form);
+      if (!parsed.ok) {
+        setError(parsed.error);
+        setPending(false);
+        return;
+      }
       const saved = await api<Settings>('/api/settings', {
         method: 'PUT',
-        body: JSON.stringify(payload)
+        body: JSON.stringify(parsed.payload)
       });
       setSettings(saved);
       setForm(settingsToForm(saved));
@@ -249,12 +244,12 @@ function SettingsPage() {
           <label htmlFor="monthly_fee_rupiah">Iuran bulanan (Rp)</label>
           <input
             id="monthly_fee_rupiah"
-            inputMode="numeric"
+            inputMode="decimal"
             value={form.monthly_fee_rupiah}
             onChange={(event) => update('monthly_fee_rupiah', event.target.value)}
             required
           />
-          <p className="field-help">Tersimpan sebagai integer sen. Nilai saat ini: {formatRupiah(settings.monthly_fee_sen)}</p>
+          <p className="field-help">Gunakan format 200.000 atau 200.000,50. Nilai saat ini: {formatRupiah(settings.monthly_fee_sen)}</p>
           <div className="field-grid two">
             <TextField label="Nomor rekening BCA" id="bca_account_no" value={form.bca_account_no} onChange={update} />
             <TextField label="Nama pemilik rekening" id="bca_account_name" value={form.bca_account_name} onChange={update} />
@@ -282,20 +277,6 @@ function SettingsPage() {
       </form>
     </section>
   );
-}
-
-function settingsToForm(settings: Settings): Record<string, string> {
-  return {
-    billing_open_day: String(settings.billing_open_day),
-    due_day: String(settings.due_day),
-    book_cutoff_day: String(settings.book_cutoff_day),
-    monthly_fee_rupiah: String(settings.monthly_fee_sen / 100),
-    bca_account_no: settings.bca_account_no,
-    bca_account_name: settings.bca_account_name,
-    treasurer_name: settings.treasurer_name,
-    deputy_name: settings.deputy_name,
-    wa_reminder_template: settings.wa_reminder_template
-  };
 }
 
 function NumberField({ label, id, value, onChange, min, max }: {

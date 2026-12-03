@@ -84,6 +84,42 @@ describe('autentikasi bendahara', () => {
     close();
   });
 
+  it('tidak mereset jatah login ketika header X-Forwarded-For berubah', async () => {
+    const { app, close } = makeApp();
+    await app.request('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: 'passphrase-rt-1' })
+    });
+    const connectionEnv = {
+      incoming: {
+        socket: {
+          remoteAddress: '198.51.100.10',
+          remotePort: 41000,
+          remoteFamily: 'IPv4'
+        }
+      }
+    };
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await app.request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': `203.0.113.${attempt}` },
+        body: JSON.stringify({ passphrase: 'salah-total' })
+      }, connectionEnv);
+      expect(response.status).toBe(401);
+    }
+
+    const limited = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.99' },
+      body: JSON.stringify({ passphrase: 'passphrase-rt-1' })
+    }, connectionEnv);
+    expect(limited.status).toBe(429);
+
+    close();
+  }, 15000);
+
   it('membatasi login setelah 5 percobaan per menit', async () => {
     const { app, close } = makeApp();
     await app.request('/api/auth/setup', {

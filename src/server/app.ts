@@ -3,6 +3,7 @@ import argon2 from 'argon2';
 import { eq, lt } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { join } from 'node:path';
 import type { AppDatabase } from './db/index.js';
@@ -31,7 +32,8 @@ export function createApp({ db, clientRoot }: { db: AppDatabase; clientRoot?: st
 
 export function createApi(db: AppDatabase) {
   const api = new Hono<{ Variables: Variables }>();
-  const loginAttempts = new Map<string, number[]>();
+  const loginAttemptsByIp = new Map<string, number[]>();
+  let loginAttemptsForAccount: number[] = [];
 
   api.use('*', async (c, next) => {
     if (isPublicAuthPath(c.req.path)) {
@@ -75,15 +77,17 @@ export function createApi(db: AppDatabase) {
   });
 
   api.post('/auth/login', async (c) => {
-    const key = clientKey(c.req.header('x-forwarded-for'));
+    const key = clientKey(c);
     const now = Date.now();
-    const attempts = (loginAttempts.get(key) ?? []).filter((time) => now - time < loginWindowMs);
-    if (attempts.length >= loginMaxAttempts) {
-      loginAttempts.set(key, attempts);
+    const attemptsForIp = (loginAttemptsByIp.get(key) ?? []).filter((time) => now - time < loginWindowMs);
+    loginAttemptsForAccount = loginAttemptsForAccount.filter((time) => now - time < loginWindowMs);
+    if (attemptsForIp.length >= loginMaxAttempts || loginAttemptsForAccount.length >= loginMaxAttempts) {
+      loginAttemptsByIp.set(key, attemptsForIp);
       return c.json({ error: 'Terlalu banyak percobaan masuk. Coba lagi satu menit kemudian.' }, 429);
     }
-    attempts.push(now);
-    loginAttempts.set(key, attempts);
+    attemptsForIp.push(now);
+    loginAttemptsForAccount.push(now);
+    loginAttemptsByIp.set(key, attemptsForIp);
 
     const body = await parseJson(c.req.raw);
     const passphrase = typeof body.passphrase === 'string' ? body.passphrase : '';
@@ -179,8 +183,28 @@ function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-function clientKey(forwardedFor: string | undefined): string {
-  return forwardedFor?.split(',')[0]?.trim() || 'unknown';
+function clientKey(c: Context): string {
+  const remoteAddress = connectionAddress(c);
+  if (isTrustedProxy(remoteAddress)) {
+    return c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || remoteAddress;
+  }
+  return remoteAddress;
+}
+
+function connectionAddress(c: Context): string {
+  try {
+    return getConnInfo(c).remote.address ?? 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+function isTrustedProxy(remoteAddress: string): boolean {
+  return (process.env.TRUST_PROXY_IPS ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .includes(remoteAddress);
 }
 
 function validatePassphrase(passphrase: string): string | null {
