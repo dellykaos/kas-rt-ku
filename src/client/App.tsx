@@ -17,9 +17,20 @@ export default function App() {
   const [page, setPage] = useState<PageKey>('rumah');
 
   useEffect(() => {
-    api<{ needsSetup: boolean }>('/api/auth/setup')
-      .then((result) => setAuthState(result.needsSetup ? 'setup' : 'login'))
-      .catch(() => setAuthState('login'));
+    async function restoreAuth() {
+      try {
+        const setup = await api<{ needsSetup: boolean }>('/api/auth/setup');
+        if (setup.needsSetup) {
+          setAuthState('setup');
+          return;
+        }
+        await api<{ username: string }>('/api/auth/session');
+        setAuthState('authenticated');
+      } catch {
+        setAuthState('login');
+      }
+    }
+    void restoreAuth();
   }, []);
 
   if (authState === 'loading') {
