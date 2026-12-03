@@ -1,0 +1,18 @@
+services:
+  app:
+    build: .
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DB_PATH: /data/kas-rt.db
+      PORT: 3000
+    ports:
+      - "127.0.0.1:13000:3000"
+    volumes:
+      - kasrt-data:/data
+    restart: unless-stopped
+
+volumes:
+  kasrt-data:
+    name: kasrt-data

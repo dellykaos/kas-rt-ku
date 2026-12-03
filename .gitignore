@@ -8,3 +8,7 @@ data/
 *.log
 coverage/
 .taste-skill/
+
+backups/
+kasrt-backup-*.tar.gz
+kasrt-pre-restore-*.tar.gz
