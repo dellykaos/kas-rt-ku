@@ -8,6 +8,20 @@
       "when": 1796311635273,
       "tag": "0000_lean_lila_cheney",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796317285107,
+      "tag": "0001_keen_speedball",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796317304389,
+      "tag": "0002_thin_dracula",
+      "breakpoints": true
     }
   ]
 }

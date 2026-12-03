@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { accounts, settings, users } from './schema.js';
+import { accounts, households, settings, users } from './schema.js';
 import { createDatabase } from './index.js';
+import { openingArrearsMonthsFor } from './households.js';
 
 describe('database foundation', () => {
   it('membuat tabel fondasi dan seed settings serta akun', () => {
@@ -28,4 +29,25 @@ describe('database foundation', () => {
 
     close();
   });
+
+
+  it('menyediakan query saldo awal tunggakan untuk alokasi S1', () => {
+    const { db, close } = createDatabase(':memory:');
+    const household = db.insert(households).values({
+      houseNumber: 6,
+      houseLetter: 'A',
+      label: '6A',
+      uniqueCode: 61,
+      headName: 'Kepala Fiktif',
+      waPhone: null,
+      billingStartMonth: '2026-09',
+      openingArrearsMonths: 2,
+      createdAt: new Date().toISOString()
+    }).returning().get();
+
+    expect(openingArrearsMonthsFor(db, household.id)).toBe(2);
+    expect(() => openingArrearsMonthsFor(db, 999)).toThrow('Kavling tidak ditemukan.');
+    close();
+  });
+
 });

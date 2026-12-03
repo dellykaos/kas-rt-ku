@@ -1,3 +1,41 @@
+
+export type HouseStatus = 'dihuni' | 'kosong' | 'disita';
+
+export type HouseholdStatusChange = {
+  id: number;
+  status: HouseStatus;
+  effective_month: string;
+};
+
+export type Household = {
+  id: number;
+  house_number: number;
+  house_letter: string;
+  label: string;
+  unique_code: number;
+  head_name: string;
+  wa_phone: string | null;
+  billing_start_month: string;
+  opening_arrears_months: number;
+  created_at: string;
+  status_changes: HouseholdStatusChange[];
+};
+
+export type HouseholdPayload = {
+  house_number: number;
+  house_letter: string;
+  head_name: string;
+  wa_phone: string | null;
+  billing_start_month: string;
+  opening_arrears_months: number;
+};
+
+export type HouseholdImportResult = {
+  accepted_count: number;
+  rejected_count: number;
+  rejected: Array<{ row_number: number; reason: string }>;
+};
+
 export type Settings = {
   billing_open_day: number;
   due_day: number;

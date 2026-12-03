@@ -1,13 +1,14 @@
 import { randomBytes, createHash } from 'node:crypto';
 import argon2 from 'argon2';
-import { eq, lt } from 'drizzle-orm';
+import { asc, eq, lt } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { join } from 'node:path';
 import type { AppDatabase } from './db/index.js';
-import { sessions, settings, users } from './db/schema.js';
+import { households, householdStatusChanges, sessions, settings, users } from './db/schema.js';
+import { isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
 
 const sessionCookieName = 'kasrt_session';
 const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
@@ -131,7 +132,220 @@ export function createApi(db: AppDatabase) {
     return c.json(readSettings(db));
   });
 
+
+  api.get('/households', (c) => {
+    return c.json(listHouseholds(db));
+  });
+
+  api.post('/households', async (c) => {
+    const body = await parseJson(c.req.raw);
+    const input = householdInputFromBody(body);
+    if (!input.ok) {
+      return c.json({ error: input.error }, 400);
+    }
+    const validation = validateHouseholdInput(input.value, existingHouseholdLabels(db));
+    if (!validation.ok) {
+      return c.json({ error: validation.error }, 400);
+    }
+
+    const row = db.insert(households).values({
+      ...validation.value,
+      createdAt: new Date().toISOString()
+    }).returning().get();
+    return c.json(serializeHousehold(row, []), 201);
+  });
+
+  api.put('/households/:id', async (c) => {
+    const household = findHousehold(db, c.req.param('id'));
+    if (!household) {
+      return c.json({ error: 'Kavling tidak ditemukan.' }, 404);
+    }
+    const body = await parseJson(c.req.raw);
+    const input = householdInputFromBody(body);
+    if (!input.ok) {
+      return c.json({ error: input.error }, 400);
+    }
+    const validation = validateHouseholdInput(input.value, existingHouseholdLabels(db), household.label);
+    if (!validation.ok) {
+      return c.json({ error: validation.error }, 400);
+    }
+
+    db.update(households).set(validation.value).where(eq(households.id, household.id)).run();
+    const updated = findHousehold(db, String(household.id));
+    if (!updated) {
+      return c.json({ error: 'Kavling tidak ditemukan.' }, 404);
+    }
+    return c.json(serializeHousehold(updated, statusChangesFor(db, household.id)));
+  });
+
+  api.delete('/households/:id', (c) => {
+    const household = findHousehold(db, c.req.param('id'));
+    if (!household) {
+      return c.json({ error: 'Kavling tidak ditemukan.' }, 404);
+    }
+    db.delete(households).where(eq(households.id, household.id)).run();
+    return c.json({ ok: true });
+  });
+
+  api.post('/households/:id/status-changes', async (c) => {
+    const household = findHousehold(db, c.req.param('id'));
+    if (!household) {
+      return c.json({ error: 'Kavling tidak ditemukan.' }, 404);
+    }
+    const body = await parseJson(c.req.raw);
+    const status = body.status;
+    const effectiveMonth = body.effective_month;
+    if (status !== 'dihuni' && status !== 'kosong' && status !== 'disita') {
+      return c.json({ error: 'Status harus dihuni, kosong, atau disita.' }, 400);
+    }
+    if (typeof effectiveMonth !== 'string' || !isValidMonth(effectiveMonth)) {
+      return c.json({ error: 'Bulan berlaku harus memakai format YYYY-MM.' }, 400);
+    }
+    const duplicate = db.select().from(householdStatusChanges)
+      .where(eq(householdStatusChanges.householdId, household.id))
+      .all()
+      .some((row) => row.effectiveMonth === effectiveMonth);
+    if (duplicate) {
+      return c.json({ error: 'Sudah ada perubahan status pada bulan yang sama.' }, 400);
+    }
+
+    db.insert(householdStatusChanges).values({
+      householdId: household.id,
+      status,
+      effectiveMonth
+    }).run();
+    return c.json(serializeHousehold(household, statusChangesFor(db, household.id)), 201);
+  });
+
+  api.get('/households/:id/status-at', (c) => {
+    const household = findHousehold(db, c.req.param('id'));
+    if (!household) {
+      return c.json({ error: 'Kavling tidak ditemukan.' }, 404);
+    }
+    const month = c.req.query('month') ?? '';
+    if (!isValidMonth(month)) {
+      return c.json({ error: 'Bulan harus memakai format YYYY-MM.' }, 400);
+    }
+    const changes = statusChangesFor(db, household.id).map((row) => ({
+      status: row.status,
+      effectiveMonth: row.effective_month
+    }));
+    return c.json({ month, status: statusAt(changes, month) });
+  });
+
+  api.post('/households/import', async (c) => {
+    const body = await parseJson(c.req.raw);
+    if (typeof body.csv !== 'string' || body.csv.trim() === '') {
+      return c.json({ error: 'CSV impor wajib diisi.' }, 400);
+    }
+    const result = parseHouseholdCsv(body.csv, existingHouseholdLabels(db));
+    const now = new Date().toISOString();
+    db.transaction((tx) => {
+      for (const row of result.accepted) {
+        tx.insert(households).values({ ...row, createdAt: now }).run();
+      }
+    });
+    return c.json({
+      accepted_count: result.accepted.length,
+      rejected_count: result.rejected.length,
+      rejected: result.rejected.map((row) => ({ row_number: row.rowNumber, reason: row.reason }))
+    });
+  });
+
   return api;
+}
+
+
+type HouseholdRow = typeof households.$inferSelect;
+
+function listHouseholds(db: AppDatabase) {
+  const rows = db.select().from(households)
+    .orderBy(asc(households.houseNumber), asc(households.houseLetter))
+    .all();
+  return rows.map((row) => serializeHousehold(row, statusChangesFor(db, row.id)));
+}
+
+function findHousehold(db: AppDatabase, idValue: string): HouseholdRow | null {
+  if (!/^\d+$/.test(idValue)) {
+    return null;
+  }
+  return db.select().from(households).where(eq(households.id, Number(idValue))).get() ?? null;
+}
+
+function existingHouseholdLabels(db: AppDatabase): string[] {
+  return db.select({ label: households.label }).from(households).all().map((row) => row.label);
+}
+
+function statusChangesFor(db: AppDatabase, householdId: number) {
+  return db.select().from(householdStatusChanges)
+    .where(eq(householdStatusChanges.householdId, householdId))
+    .orderBy(asc(householdStatusChanges.effectiveMonth))
+    .all()
+    .map((row) => ({
+      id: row.id,
+      status: row.status,
+      effective_month: row.effectiveMonth
+    }));
+}
+
+function serializeHousehold(
+  row: HouseholdRow,
+  changes: Array<{ id: number; status: HouseStatus; effective_month: string }>
+) {
+  return {
+    id: row.id,
+    house_number: row.houseNumber,
+    house_letter: row.houseLetter,
+    label: row.label,
+    unique_code: row.uniqueCode,
+    head_name: row.headName,
+    wa_phone: row.waPhone,
+    billing_start_month: row.billingStartMonth,
+    opening_arrears_months: row.openingArrearsMonths,
+    created_at: row.createdAt,
+    status_changes: changes
+  };
+}
+
+function householdInputFromBody(body: Record<string, unknown>):
+  { ok: true; value: Parameters<typeof validateHouseholdInput>[0] } | { ok: false; error: string } {
+  const houseNumber = body.house_number;
+  const houseLetter = body.house_letter;
+  const headName = body.head_name;
+  const waPhone = body.wa_phone;
+  const billingStartMonth = body.billing_start_month;
+  const openingArrearsMonths = body.opening_arrears_months;
+
+  if (typeof houseNumber !== 'number') {
+    return { ok: false, error: 'Nomor rumah harus berupa angka.' };
+  }
+  if (typeof houseLetter !== 'string') {
+    return { ok: false, error: 'Huruf rumah harus berupa teks.' };
+  }
+  if (typeof headName !== 'string') {
+    return { ok: false, error: 'Nama kepala keluarga harus berupa teks.' };
+  }
+  if (waPhone !== null && typeof waPhone !== 'string') {
+    return { ok: false, error: 'Nomor WA harus berupa teks atau null.' };
+  }
+  if (typeof billingStartMonth !== 'string') {
+    return { ok: false, error: 'Bulan mulai iuran harus berupa teks.' };
+  }
+  if (typeof openingArrearsMonths !== 'number') {
+    return { ok: false, error: 'Saldo awal tunggakan harus berupa angka.' };
+  }
+
+  return {
+    ok: true,
+    value: {
+      houseNumber,
+      houseLetter,
+      headName,
+      waPhone,
+      billingStartMonth,
+      openingArrearsMonths
+    }
+  };
 }
 
 function isPublicAuthPath(path: string): boolean {

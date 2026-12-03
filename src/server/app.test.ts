@@ -231,3 +231,169 @@ describe('penyajian client produksi', () => {
     rmSync(clientRoot, { recursive: true, force: true });
   });
 });
+
+async function authedCookie(app: ReturnType<typeof createApp>): Promise<string> {
+  const setup = await app.request('/api/auth/setup', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ passphrase: 'passphrase-rt-1' })
+  });
+  return extractSessionCookie(setup);
+}
+
+describe('households API', () => {
+  it('membuat, membaca, mengubah, dan menghapus kavling dengan kode unik otomatis', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+
+    const created = await app.request('/api/households', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        house_number: 6,
+        house_letter: 'A',
+        head_name: 'Kepala Fiktif 6A',
+        wa_phone: '081200000006',
+        billing_start_month: '2026-09',
+        opening_arrears_months: 2
+      })
+    });
+    expect(created.status).toBe(201);
+    const createdBody = await created.json();
+    expect(createdBody).toMatchObject({
+      house_number: 6,
+      house_letter: 'A',
+      label: '6A',
+      unique_code: 61,
+      opening_arrears_months: 2,
+      status_changes: []
+    });
+
+    const updated = await app.request(`/api/households/${createdBody.id}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        house_number: 6,
+        house_letter: 'B',
+        head_name: 'Kepala Fiktif 6B',
+        wa_phone: null,
+        billing_start_month: '2026-10',
+        opening_arrears_months: 1
+      })
+    });
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toMatchObject({
+      label: '6B',
+      unique_code: 62,
+      head_name: 'Kepala Fiktif 6B',
+      wa_phone: null
+    });
+
+    const listed = await app.request('/api/households', { headers: { cookie } });
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toHaveLength(1);
+
+    const removed = await app.request(`/api/households/${createdBody.id}`, {
+      method: 'DELETE',
+      headers: { cookie }
+    });
+    expect(removed.status).toBe(200);
+    const empty = await app.request('/api/households', { headers: { cookie } });
+    expect(await empty.json()).toEqual([]);
+
+    close();
+  });
+
+  it('menolak nomor rumah duplikat, nomor 100, dan huruf setelah I', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    async function create(houseNumber: number, houseLetter: string) {
+      return app.request('/api/households', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({
+          house_number: houseNumber,
+          house_letter: houseLetter,
+          head_name: 'Kepala Fiktif',
+          wa_phone: null,
+          billing_start_month: '2026-09',
+          opening_arrears_months: 0
+        })
+      });
+    }
+
+    expect((await create(6, 'A')).status).toBe(201);
+    const duplicate = await create(6, 'A');
+    expect(duplicate.status).toBe(400);
+    expect(await duplicate.json()).toEqual({ error: 'Nomor rumah sudah terdaftar.' });
+    expect(await (await create(100, '')).json()).toEqual({ error: 'Nomor rumah harus kurang dari 100.' });
+    expect(await (await create(6, 'J')).json()).toEqual({ error: 'Huruf rumah hanya boleh A sampai I.' });
+
+    close();
+  });
+
+  it('menyimpan riwayat status dan menghitung status per bulan untuk transisi dihuni-disita-dihuni', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const created = await app.request('/api/households', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        house_number: 10,
+        house_letter: '',
+        head_name: 'Kepala Fiktif 10',
+        wa_phone: null,
+        billing_start_month: '2026-09',
+        opening_arrears_months: 0
+      })
+    });
+    const household = await created.json();
+
+    for (const change of [
+      { status: 'disita', effective_month: '2027-01' },
+      { status: 'dihuni', effective_month: '2027-06' }
+    ]) {
+      const response = await app.request(`/api/households/${household.id}/status-changes`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify(change)
+      });
+      expect(response.status).toBe(201);
+    }
+
+    const statuses = await app.request(`/api/households/${household.id}/status-at?month=2027-03`, { headers: { cookie } });
+    expect(await statuses.json()).toEqual({ month: '2027-03', status: 'disita' });
+    const again = await app.request(`/api/households/${household.id}/status-at?month=2027-06`, { headers: { cookie } });
+    expect(await again.json()).toEqual({ month: '2027-06', status: 'dihuni' });
+
+    close();
+  });
+
+  it('mengimpor CSV fiktif dan melaporkan baris diterima serta ditolak', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const rows = ['nomor,nama KK,WA,bulan mulai iuran,saldo awal tunggakan'];
+    for (let number = 1; number <= 46; number += 1) {
+      rows.push(`${number},Kepala Fiktif ${number},,2026-09,0`);
+    }
+    rows.push('100,Kepala Fiktif 100,,2026-09,0');
+
+    const response = await app.request('/api/households/import', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ csv: rows.join('\n') })
+    });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toEqual({
+      accepted_count: 46,
+      rejected_count: 1,
+      rejected: [{ row_number: 48, reason: 'Nomor rumah harus kurang dari 100.' }]
+    });
+
+    const listed = await app.request('/api/households', { headers: { cookie } });
+    expect((await listed.json()).length).toBe(46);
+
+    close();
+  });
+});
