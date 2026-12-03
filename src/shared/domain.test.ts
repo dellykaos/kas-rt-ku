@@ -12,6 +12,11 @@ describe('bookMonth', () => {
     expect(bookMonth('2026-12-25')).toBe('2027-01');
     expect(bookMonth('2026-12-31')).toBe('2027-01');
   });
+
+  it('memakai tanggal tutup buku dari pengaturan', () => {
+    expect(bookMonth('2026-12-20', { billingOpenDay: 25, bookCutoffDay: 20 })).toBe('2026-12');
+    expect(bookMonth('2026-12-21', { billingOpenDay: 25, bookCutoffDay: 20 })).toBe('2027-01');
+  });
 });
 
 describe('uniqueCode', () => {
