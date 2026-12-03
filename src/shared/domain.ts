@@ -16,7 +16,7 @@ const monthFormatter = new Intl.DateTimeFormat('en-CA', {
 export function bookMonth(dateInput: string | Date, settings: BillingSettings = defaultBillingSettings): string {
   const date = typeof dateInput === 'string' ? parseLocalDate(dateInput) : dateInput;
   const result = new Date(date.getFullYear(), date.getMonth(), 1);
-  if (date.getDate() >= settings.billingOpenDay) {
+  if (date.getDate() > settings.bookCutoffDay) {
     result.setMonth(result.getMonth() + 1);
   }
   return monthFormatter.format(result);
