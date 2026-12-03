@@ -1,0 +1,262 @@
+import { randomBytes, createHash } from 'node:crypto';
+import argon2 from 'argon2';
+import { eq, lt } from 'drizzle-orm';
+import { Hono, type Context } from 'hono';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { join } from 'node:path';
+import type { AppDatabase } from './db/index.js';
+import { sessions, settings, users } from './db/schema.js';
+
+const sessionCookieName = 'kasrt_session';
+const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
+const loginWindowMs = 60_000;
+const loginMaxAttempts = 5;
+
+type UserRow = typeof users.$inferSelect;
+
+type Variables = {
+  user: UserRow;
+};
+
+export function createApp({ db, clientRoot }: { db: AppDatabase; clientRoot?: string }) {
+  const app = new Hono();
+  app.route('/api', createApi(db));
+  if (clientRoot) {
+    app.use('*', serveStatic({ root: clientRoot }));
+    app.get('*', serveStatic({ path: join(clientRoot, 'index.html') }));
+  }
+  return app;
+}
+
+export function createApi(db: AppDatabase) {
+  const api = new Hono<{ Variables: Variables }>();
+  const loginAttempts = new Map<string, number[]>();
+
+  api.use('*', async (c, next) => {
+    if (isPublicAuthPath(c.req.path)) {
+      await next();
+      return;
+    }
+
+    const token = getCookie(c)[sessionCookieName];
+    const user = token ? userForSession(db, token) : null;
+    if (!user) {
+      return c.json({ error: 'Sesi tidak valid. Silakan masuk kembali.' }, 401);
+    }
+    c.set('user', user);
+    await next();
+  });
+
+  api.get('/auth/setup', (c) => {
+    return c.json({ needsSetup: countUsers(db) === 0 });
+  });
+
+  api.post('/auth/setup', async (c) => {
+    if (countUsers(db) > 0) {
+      return c.json({ error: 'Passphrase sudah pernah dibuat.' }, 409);
+    }
+    const body = await parseJson(c.req.raw);
+    const passphrase = typeof body.passphrase === 'string' ? body.passphrase : '';
+    const passphraseError = validatePassphrase(passphrase);
+    if (passphraseError) {
+      return c.json({ error: passphraseError }, 400);
+    }
+
+    const passphraseHash = await argon2.hash(passphrase, { type: argon2.argon2id });
+    const now = new Date().toISOString();
+    const user = db.insert(users).values({
+      username: 'bendahara',
+      passphraseHash,
+      createdAt: now
+    }).returning().get();
+    createSession(c, db, user.id);
+    return c.json({ ok: true });
+  });
+
+  api.post('/auth/login', async (c) => {
+    const key = clientKey(c.req.header('x-forwarded-for'));
+    const now = Date.now();
+    const attempts = (loginAttempts.get(key) ?? []).filter((time) => now - time < loginWindowMs);
+    if (attempts.length >= loginMaxAttempts) {
+      loginAttempts.set(key, attempts);
+      return c.json({ error: 'Terlalu banyak percobaan masuk. Coba lagi satu menit kemudian.' }, 429);
+    }
+    attempts.push(now);
+    loginAttempts.set(key, attempts);
+
+    const body = await parseJson(c.req.raw);
+    const passphrase = typeof body.passphrase === 'string' ? body.passphrase : '';
+    const user = db.select().from(users).where(eq(users.username, 'bendahara')).get();
+    if (!user || !(await argon2.verify(user.passphraseHash, passphrase))) {
+      return c.json({ error: 'Passphrase salah.' }, 401);
+    }
+
+    createSession(c, db, user.id);
+    return c.json({ ok: true });
+  });
+
+  api.post('/auth/logout', (c) => {
+    const token = getCookie(c)[sessionCookieName];
+    if (token) {
+      db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token))).run();
+    }
+    deleteCookie(c, sessionCookieName, { path: '/' });
+    return c.json({ ok: true });
+  });
+
+  api.get('/auth/session', (c) => {
+    const user = c.get('user');
+    return c.json({ username: user.username });
+  });
+
+  api.get('/settings', (c) => {
+    return c.json(readSettings(db));
+  });
+
+  api.put('/settings', async (c) => {
+    const body = await parseJson(c.req.raw);
+    const validation = validateSettingsPatch(body);
+    if (!validation.ok) {
+      return c.json({ error: validation.error }, 400);
+    }
+
+    for (const [key, value] of Object.entries(validation.values)) {
+      db.update(settings).set({ value: String(value) }).where(eq(settings.key, key)).run();
+    }
+    return c.json(readSettings(db));
+  });
+
+  return api;
+}
+
+function isPublicAuthPath(path: string): boolean {
+  return path === '/auth/setup' || path === '/auth/login' || path === '/api/auth/setup' || path === '/api/auth/login';
+}
+
+function countUsers(db: AppDatabase): number {
+  return db.select().from(users).all().length;
+}
+
+function userForSession(db: AppDatabase, token: string): UserRow | null {
+  const tokenHash = hashToken(token);
+  const session = db.select().from(sessions).where(eq(sessions.tokenHash, tokenHash)).get();
+  if (!session) {
+    return null;
+  }
+  if (new Date(session.expiresAt).getTime() <= Date.now()) {
+    db.delete(sessions).where(eq(sessions.tokenHash, tokenHash)).run();
+    return null;
+  }
+  db.delete(sessions).where(lt(sessions.expiresAt, new Date().toISOString())).run();
+  return db.select().from(users).where(eq(users.id, session.userId)).get() ?? null;
+}
+
+function createSession(
+  c: Context,
+  db: AppDatabase,
+  userId: number
+) {
+  const token = randomBytes(32).toString('base64url');
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + sessionMaxAgeSeconds * 1000);
+  db.insert(sessions).values({
+    tokenHash: hashToken(token),
+    userId,
+    expiresAt: expiresAt.toISOString(),
+    createdAt: now.toISOString()
+  }).run();
+  setCookie(c, sessionCookieName, token, {
+    path: '/',
+    httpOnly: true,
+    secure: true,
+    sameSite: 'Lax',
+    maxAge: sessionMaxAgeSeconds
+  });
+}
+
+function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function clientKey(forwardedFor: string | undefined): string {
+  return forwardedFor?.split(',')[0]?.trim() || 'unknown';
+}
+
+function validatePassphrase(passphrase: string): string | null {
+  if (passphrase.length < 8) {
+    return 'Passphrase minimal 8 karakter.';
+  }
+  return null;
+}
+
+async function parseJson(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const body: unknown = await request.json();
+    return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+const numericSettingKeys = ['billing_open_day', 'due_day', 'book_cutoff_day', 'monthly_fee_sen'] as const;
+const stringSettingKeys = [
+  'bca_account_no',
+  'bca_account_name',
+  'treasurer_name',
+  'deputy_name',
+  'wa_reminder_template'
+] as const;
+
+type NumericSettingKey = typeof numericSettingKeys[number];
+type StringSettingKey = typeof stringSettingKeys[number];
+type SettingsValues = Partial<Record<NumericSettingKey, number> & Record<StringSettingKey, string>>;
+
+function readSettings(db: AppDatabase): Record<NumericSettingKey, number> & Record<StringSettingKey, string> {
+  const rows = db.select().from(settings).all();
+  const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
+  return {
+    billing_open_day: Number(values.billing_open_day),
+    due_day: Number(values.due_day),
+    book_cutoff_day: Number(values.book_cutoff_day),
+    monthly_fee_sen: Number(values.monthly_fee_sen),
+    bca_account_no: values.bca_account_no ?? '',
+    bca_account_name: values.bca_account_name ?? '',
+    treasurer_name: values.treasurer_name ?? '',
+    deputy_name: values.deputy_name ?? '',
+    wa_reminder_template: values.wa_reminder_template ?? ''
+  };
+}
+
+function validateSettingsPatch(body: Record<string, unknown>):
+  { ok: true; values: SettingsValues } | { ok: false; error: string } {
+  const values: SettingsValues = {};
+  for (const [key, value] of Object.entries(body)) {
+    if ((numericSettingKeys as readonly string[]).includes(key)) {
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+        return { ok: false, error: numericSettingError(key as NumericSettingKey) };
+      }
+      if (key !== 'monthly_fee_sen' && (value < 1 || value > 28)) {
+        return { ok: false, error: numericSettingError(key as NumericSettingKey) };
+      }
+      values[key as NumericSettingKey] = value;
+      continue;
+    }
+    if ((stringSettingKeys as readonly string[]).includes(key)) {
+      if (typeof value !== 'string') {
+        return { ok: false, error: 'Pengaturan teks harus berupa string.' };
+      }
+      values[key as StringSettingKey] = value;
+      continue;
+    }
+    return { ok: false, error: `Pengaturan tidak dikenal: ${key}.` };
+  }
+  return { ok: true, values };
+}
+
+function numericSettingError(key: NumericSettingKey): string {
+  if (key === 'monthly_fee_sen') {
+    return 'Iuran bulanan harus berupa integer sen.';
+  }
+  return 'Tanggal pengaturan harus berupa integer 1 sampai 28.';
+}
