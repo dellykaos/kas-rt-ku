@@ -24,6 +24,28 @@ docker compose logs -f
 
 Setelah mengubah `.env`, jalankan ulang `docker compose up -d` supaya container memakai nilai terbaru.
 
+## Akses lewat Tailscale
+
+Aplikasi dapat dibuka dari perangkat lain di tailnet melalui `tailscale serve`. Handler ini hanya meneruskan HTTPS tailnet ke aplikasi di loopback Mac; aplikasi tidak dipublikasikan ke jaringan lokal atau internet publik.
+
+```sh
+# mengaktifkan akses tailnet di port 10000
+tailscale serve --bg --https=10000 http://127.0.0.1:13000
+
+# memeriksa handler yang aktif
+tailscale serve status
+```
+
+Setelah aktif, aplikasi tersedia di `https://dellys-macbook-pro.tailb6fdbf.ts.net:10000`. Jangan menjalankan `tailscale serve reset` karena mesin ini juga memakai handler lain di luar aplikasi Kas RT-ku.
+
+Untuk mematikan akses aplikasi tanpa menghentikan Docker:
+
+```sh
+tailscale serve --https=10000 off
+```
+
+`tailscale funnel` DILARANG untuk aplikasi ini kecuali Delly memutuskan sebaliknya. Funnel membuka akses ke internet publik, sedangkan aplikasi menyimpan data keuangan dan data warga.
+
 ## Backup
 
 ```sh
