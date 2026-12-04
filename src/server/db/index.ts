@@ -4,7 +4,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { dirname } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import * as schema from './schema.js';
-import { accounts, settings } from './schema.js';
+import { accounts, cashBookSettings, expenseCategories, settings } from './schema.js';
 
 export type AppDatabase = BetterSQLite3Database<typeof schema>;
 
@@ -45,5 +45,18 @@ function seed(db: AppDatabase) {
   db.insert(accounts).values([
     { id: 'bca', name: 'Rekening BCA', openingBalanceSen: 0, createdAt: now },
     { id: 'cash', name: 'Cash', openingBalanceSen: 0, createdAt: now }
+  ]).onConflictDoNothing().run();
+  db.insert(cashBookSettings).values({
+    id: 'singleton',
+    cashOpeningMonth: null,
+    confirmedAt: null,
+    confirmedBy: null
+  }).onConflictDoNothing().run();
+  db.insert(expenseCategories).values([
+    { name: 'Token listrik' },
+    { name: 'Gaji security' },
+    { name: 'Kebersihan lingkungan' },
+    { name: 'Lain-lain' },
+    { name: 'Koreksi saldo' }
   ]).onConflictDoNothing().run();
 }
