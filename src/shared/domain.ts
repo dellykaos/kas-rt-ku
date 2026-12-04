@@ -449,7 +449,7 @@ export function arrearsFor(input: ArrearsInput): ArrearsResult {
     ? addMonths(asOfMonth, 1)
     : asOfMonth;
   const seizureMonths = input.statusChanges
-    .filter((change) => change.status === 'disita')
+    .filter((change) => change.status === 'disita' && compareMonth(change.effectiveMonth, asOfMonth) <= 0)
     .map((change) => change.effectiveMonth)
     .sort();
 

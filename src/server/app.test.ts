@@ -821,6 +821,42 @@ describe('arrears API', () => {
     close();
   });
 
+  it('tidak membekukan tunggakan sebelum bulan sita berlaku dan membekukannya saat bulan sita tiba', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie, { opening_arrears_months: 1 });
+    await pay(app, cookie, household.id, '2026-09-01', 1);
+    const status = await app.request(`/api/households/${household.id}/status-changes`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ status: 'disita', effective_month: '2027-01' })
+    });
+    expect(status.status).toBe(201);
+
+    const beforeSeizure = await app.request('/api/arrears?date=2026-12-25', { headers: { cookie } });
+    expect(beforeSeizure.status).toBe(200);
+    const beforeBody = await beforeSeizure.json();
+    expect(beforeBody.households).toHaveLength(1);
+    expect(beforeBody.households[0].arrears.map((entry: { month: string; frozen: boolean }) => [entry.month, entry.frozen])).toEqual([
+      ['2026-08', false],
+      ['2026-10', false],
+      ['2026-11', false],
+      ['2026-12', false]
+    ]);
+    expect(beforeBody.households[0].arrears_months).toBe(4);
+    expect(beforeBody.households[0].total_amount_sen).toBe(80_000_000);
+    expect(beforeBody.households[0].running).toBeNull();
+
+    const atSeizure = await app.request('/api/arrears?date=2027-01-10', { headers: { cookie } });
+    expect(atSeizure.status).toBe(200);
+    const atBody = await atSeizure.json();
+    expect(atBody.households[0].arrears.every((entry: { frozen: boolean }) => entry.frozen)).toBe(true);
+    expect(atBody.households[0].arrears_months).toBe(0);
+    expect(atBody.households[0].total_amount_sen).toBe(0);
+
+    close();
+  });
+
   it('menghitung kembali bulan setelah rumah kembali dihuni tanpa mengaktifkan tunggakan pra-sita', async () => {
     const { app, close } = makeApp();
     const cookie = await authedCookie(app);

@@ -417,6 +417,31 @@ describe('arrearsFor', () => {
     expect(result.arrears.filter((entry) => entry.isOpeningArrears).map((entry) => entry.month)).toEqual(['2026-08']);
   });
 
+  it('tidak membekukan tunggakan atau blok lama sebelum bulan sita berlaku', () => {
+    const result = calculate('2026-12-06', {
+      household: { billingStartMonth: '2026-09', openingArrearsMonths: 1 },
+      statusChanges: [{ status: 'disita', effectiveMonth: '2027-01' }]
+    });
+
+    expect(months(result)).toEqual(['2026-08', '2026-10', '2026-11', '2026-12']);
+    expect(result.arrears.every((entry) => !entry.frozen)).toBe(true);
+    expect(result.activeArrearsMonths).toBe(4);
+    expect(result.totalActiveAmountSen).toBe(80_000_000);
+  });
+
+  it('pada tanggal buka 25 bulan sebelumnya tetap aktif dan tidak membuka bulan sita sebagai running', () => {
+    const result = calculate('2026-12-25', {
+      household: { billingStartMonth: '2026-09', openingArrearsMonths: 1 },
+      statusChanges: [{ status: 'disita', effectiveMonth: '2027-01' }]
+    });
+
+    expect(months(result)).toEqual(['2026-08', '2026-10', '2026-11', '2026-12']);
+    expect(result.arrears.every((entry) => !entry.frozen)).toBe(true);
+    expect(result.activeArrearsMonths).toBe(4);
+    expect(result.totalActiveAmountSen).toBe(80_000_000);
+    expect(result.running).toBeNull();
+  });
+
   it('menandai tunggakan pra-sita frozen dan tidak menagih bulan sejak disita', () => {
     const result = calculate('2027-01-10', {
       household: { billingStartMonth: '2026-09', openingArrearsMonths: 1 },
