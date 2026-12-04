@@ -8,7 +8,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { join } from 'node:path';
 import type { AppDatabase } from './db/index.js';
 import { accounts, households, householdStatusChanges, paymentAllocations, payments, sessions, settings, users } from './db/schema.js';
-import { allocatePayment, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
+import { allocatePayment, arrearsFor, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
 
 const sessionCookieName = 'kasrt_session';
 const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
@@ -237,6 +237,69 @@ export function createApi(db: AppDatabase) {
       effectiveMonth: row.effective_month
     }));
     return c.json({ month, status: statusAt(changes, month) });
+  });
+
+  api.get('/arrears', (c) => {
+    const date = c.req.query('date') ?? localDateString(new Date());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return c.json({ error: 'Tanggal harus memakai format YYYY-MM-DD.' }, 400);
+    }
+
+    const settingsValues = readSettings(db);
+    const householdRows = db.select().from(households)
+      .orderBy(asc(households.houseNumber), asc(households.houseLetter))
+      .all();
+    const rows = [];
+    try {
+      for (const household of householdRows) {
+        const result = arrearsFor({
+          household: {
+            billingStartMonth: household.billingStartMonth,
+            openingArrearsMonths: household.openingArrearsMonths
+          },
+          statusChanges: statusChangesFor(db, household.id).map((row) => ({
+            status: row.status,
+            effectiveMonth: row.effective_month
+          })),
+          asOfDate: date,
+          existingAllocations: allocationsForHousehold(db, household.id).map((row) => ({
+            billMonth: row.billMonth,
+            amountSen: row.amountSen,
+            isOpeningArrears: row.isOpeningArrears
+          })),
+          settings: {
+            billingOpenDay: settingsValues.billing_open_day,
+            dueDay: settingsValues.due_day,
+            bookCutoffDay: settingsValues.book_cutoff_day,
+            monthlyFeeSen: settingsValues.monthly_fee_sen
+          }
+        });
+        if (result.arrears.length === 0) {
+          continue;
+        }
+        rows.push({
+          household_id: household.id,
+          household_label: household.label,
+          head_name: household.headName,
+          arrears: result.arrears.map((entry) => ({
+            month: entry.month,
+            amount_sen: entry.amountSen,
+            is_opening_arrears: entry.isOpeningArrears,
+            frozen: entry.frozen
+          })),
+          arrears_months: result.activeArrearsMonths,
+          total_amount_sen: result.totalActiveAmountSen,
+          running: result.running
+            ? { month: result.running.month, amount_sen: result.running.amountSen }
+            : null
+        });
+      }
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Tunggakan tidak dapat dihitung.' }, 400);
+    }
+
+    rows.sort((left, right) => right.total_amount_sen - left.total_amount_sen);
+    return c.json({ date, households: rows });
   });
 
   api.get('/accounts', (c) => {

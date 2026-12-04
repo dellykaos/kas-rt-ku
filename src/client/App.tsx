@@ -4,6 +4,7 @@ import { settingsPayloadFromForm, settingsToForm } from './settings-form';
 import { formatRupiah } from '../shared/domain.js';
 import HouseholdsPage from './HouseholdsPage';
 import PaymentsPage from './PaymentsPage';
+import ArrearsPage from './ArrearsPage';
 
 type AuthState = 'loading' | 'setup' | 'login' | 'authenticated';
 type PageKey = 'rumah' | 'pembayaran' | 'tunggakan' | 'pengaturan';
@@ -68,11 +69,7 @@ export default function App() {
       <main className="page-canvas">
         {page === 'rumah' && <HouseholdsPage />}
         {page === 'pembayaran' && <PaymentsPage />}
-        {page === 'tunggakan' && <PlaceholderPage
-          title="Tunggakan"
-          question="Siapa yang perlu diingatkan lebih dulu?"
-          body="Daftar tunggakan akan diurutkan dari nominal terbesar dan memisahkan tagihan berjalan yang belum jatuh tempo."
-        />}
+        {page === 'tunggakan' && <ArrearsPage />}
         {page === 'pengaturan' && <SettingsPage />}
       </main>
 
@@ -144,22 +141,6 @@ function AuthScreen({ mode, onAuthenticated }: { mode: 'setup' | 'login'; onAuth
         </form>
       </section>
     </main>
-  );
-}
-
-function PlaceholderPage({ title, question, body }: { title: string; question: string; body: string }) {
-  return (
-    <section className="page-section" aria-labelledby={`${title}-title`}>
-      <div className="page-heading">
-        <p className="eyebrow">{title}</p>
-        <h1 id={`${title}-title`}>{question}</h1>
-      </div>
-      <div className="empty-panel">
-        <span className="ledger-lines" aria-hidden="true" />
-        <h2>Modul sedang disiapkan</h2>
-        <p>{body}</p>
-      </div>
-    </section>
   );
 }
 

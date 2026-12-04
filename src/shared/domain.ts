@@ -402,3 +402,111 @@ function addMonths(month: string, delta: number): string {
 function compareMonth(left: string, right: string): number {
   return left.localeCompare(right);
 }
+
+export type ArrearsInput = {
+  household: {
+    billingStartMonth: string;
+    openingArrearsMonths: number;
+  };
+  statusChanges: readonly HouseholdStatusChange[];
+  asOfDate: string;
+  existingAllocations: readonly PaymentAllocationInput[];
+  settings: BillingSettings & { dueDay: number; monthlyFeeSen: number };
+};
+
+export type ArrearsMonth = {
+  month: string;
+  amountSen: number;
+  isOpeningArrears: boolean;
+  frozen: boolean;
+};
+
+export type ArrearsResult = {
+  arrears: ArrearsMonth[];
+  running: { month: string; amountSen: number } | null;
+  activeArrearsMonths: number;
+  totalActiveAmountSen: number;
+};
+
+export function arrearsFor(input: ArrearsInput): ArrearsResult {
+  if (!isValidMonth(input.household.billingStartMonth)) {
+    throw new Error('Bulan mulai iuran harus memakai format YYYY-MM.');
+  }
+  if (!Number.isInteger(input.household.openingArrearsMonths) || input.household.openingArrearsMonths < 0) {
+    throw new Error('Saldo awal tunggakan harus berupa jumlah bulan bulat nol atau lebih.');
+  }
+  if (!Number.isInteger(input.settings.monthlyFeeSen) || input.settings.monthlyFeeSen <= 0) {
+    throw new Error('Iuran bulanan harus berupa integer sen positif.');
+  }
+  if (!Number.isInteger(input.settings.billingOpenDay) || input.settings.billingOpenDay < 1 || input.settings.billingOpenDay > 28
+    || !Number.isInteger(input.settings.dueDay) || input.settings.dueDay < 1 || input.settings.dueDay > 28) {
+    throw new Error('Tanggal pengaturan harus berupa integer 1 sampai 28.');
+  }
+
+  const asOf = parseLocalDate(input.asOfDate);
+  const asOfMonth = `${asOf.getFullYear()}-${String(asOf.getMonth() + 1).padStart(2, '0')}`;
+  const latestOpenedMonth = asOf.getDate() >= input.settings.billingOpenDay
+    ? addMonths(asOfMonth, 1)
+    : asOfMonth;
+  const seizureMonths = input.statusChanges
+    .filter((change) => change.status === 'disita' && compareMonth(change.effectiveMonth, asOfMonth) <= 0)
+    .map((change) => change.effectiveMonth)
+    .sort();
+
+  const activeCountByMonth = new Map<string, number>();
+  let activeOpeningArrearsCount = 0;
+  for (const allocation of input.existingAllocations) {
+    const direction = allocation.amountSen === 0 ? 0 : allocation.amountSen > 0 ? 1 : -1;
+    activeCountByMonth.set(allocation.billMonth, (activeCountByMonth.get(allocation.billMonth) ?? 0) + direction);
+    const isOpeningArrears = allocation.isOpeningArrears ?? allocation.billMonth < input.household.billingStartMonth;
+    if (isOpeningArrears) {
+      activeOpeningArrearsCount += direction;
+    }
+  }
+  for (const [billMonth, activeCount] of activeCountByMonth) {
+    if (activeCount > 1) {
+      throw new Error(`Alokasi ganda untuk bulan ${billMonth}.`);
+    }
+  }
+
+  const arrears: ArrearsMonth[] = [];
+  let running: { month: string; amountSen: number } | null = null;
+  const outstandingOpeningMonths = Math.max(0, input.household.openingArrearsMonths - Math.max(0, activeOpeningArrearsCount));
+  for (let offset = outstandingOpeningMonths; offset >= 1; offset -= 1) {
+    arrears.push({
+      month: addMonths(input.household.billingStartMonth, -offset),
+      amountSen: input.settings.monthlyFeeSen,
+      isOpeningArrears: true,
+      frozen: seizureMonths.length > 0
+    });
+  }
+
+  for (let month = input.household.billingStartMonth; compareMonth(month, latestOpenedMonth) <= 0; month = addMonths(month, 1)) {
+    if (statusAt(input.statusChanges, month) === 'disita') {
+      continue;
+    }
+    if ((activeCountByMonth.get(month) ?? 0) > 0) {
+      continue;
+    }
+
+    const dueDate = parseLocalDate(`${month}-${String(input.settings.dueDay).padStart(2, '0')}`);
+    if (asOf.getTime() <= dueDate.getTime()) {
+      running = { month, amountSen: input.settings.monthlyFeeSen };
+    } else {
+      arrears.push({
+        month,
+        amountSen: input.settings.monthlyFeeSen,
+        isOpeningArrears: false,
+        frozen: seizureMonths.some((seizureMonth) => compareMonth(month, seizureMonth) < 0)
+      });
+    }
+  }
+
+  const activeArrears = arrears.filter((entry) => !entry.frozen);
+  return {
+    arrears,
+    running,
+    activeArrearsMonths: activeArrears.length,
+    totalActiveAmountSen: activeArrears.reduce((total, entry) => total + entry.amountSen, 0)
+  };
+}
