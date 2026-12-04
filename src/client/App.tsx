@@ -1,24 +1,26 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError, type Settings } from './api';
 import { settingsPayloadFromForm, settingsToForm } from './settings-form';
 import { formatRupiah } from '../shared/domain.js';
 import HouseholdsPage from './HouseholdsPage';
 import PaymentsPage from './PaymentsPage';
 import ArrearsPage from './ArrearsPage';
+import SummaryPage from './SummaryPage';
 
 type AuthState = 'loading' | 'setup' | 'login' | 'authenticated';
-type PageKey = 'rumah' | 'pembayaran' | 'tunggakan' | 'pengaturan';
+type PageKey = 'ringkasan' | 'rumah' | 'pembayaran' | 'tunggakan' | 'pengaturan';
 
-const pages: Array<{ key: PageKey; label: string }> = [
+const pages: Array<{ key: PageKey; label: ReactNode }> = [
+  { key: 'ringkasan', label: <>Ring<wbr />kasan</> },
   { key: 'rumah', label: 'Rumah' },
-  { key: 'pembayaran', label: 'Pembayaran' },
-  { key: 'tunggakan', label: 'Tunggakan' },
-  { key: 'pengaturan', label: 'Pengaturan' }
+  { key: 'pembayaran', label: <>Pem<wbr />ba<wbr />yaran</> },
+  { key: 'tunggakan', label: <>Tung<wbr />gakan</> },
+  { key: 'pengaturan', label: <>Peng<wbr />at<wbr />uran</> }
 ];
 
 export default function App() {
   const [authState, setAuthState] = useState<AuthState>('loading');
-  const [page, setPage] = useState<PageKey>('rumah');
+  const [page, setPage] = useState<PageKey>('ringkasan');
 
   useEffect(() => {
     async function restoreAuth() {
@@ -46,7 +48,7 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={page === 'ringkasan' ? 'app-shell summary-shell' : 'app-shell'}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">RT</span>
@@ -67,6 +69,13 @@ export default function App() {
       </header>
 
       <main className="page-canvas">
+        {page === 'ringkasan' && (
+          <SummaryPage
+            onOpenHouseholds={() => setPage('rumah')}
+            onOpenPayments={() => setPage('pembayaran')}
+            onOpenArrears={() => setPage('tunggakan')}
+          />
+        )}
         {page === 'rumah' && <HouseholdsPage />}
         {page === 'pembayaran' && <PaymentsPage />}
         {page === 'tunggakan' && <ArrearsPage />}

@@ -8,7 +8,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { join } from 'node:path';
 import type { AppDatabase } from './db/index.js';
 import { accounts, households, householdStatusChanges, paymentAllocations, payments, sessions, settings, users } from './db/schema.js';
-import { allocatePayment, arrearsFor, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
+import { allocatePayment, arrearsFor, billingCycleForDate, isValidDate, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
 
 const sessionCookieName = 'kasrt_session';
 const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
@@ -302,6 +302,111 @@ export function createApi(db: AppDatabase) {
     return c.json({ date, households: rows });
   });
 
+  api.get('/summary/dues', (c) => {
+    const date = c.req.query('date') ?? localDateString(new Date());
+    if (!isValidDate(date)) {
+      return c.json({ error: 'Tanggal harus memakai format YYYY-MM-DD yang valid.' }, 400);
+    }
+
+    const settingsValues = readSettings(db);
+    const householdRows = db.select().from(households)
+      .orderBy(asc(households.houseNumber), asc(households.houseLetter))
+      .all();
+    const domainSettings = {
+      billingOpenDay: settingsValues.billing_open_day,
+      dueDay: settingsValues.due_day,
+      bookCutoffDay: settingsValues.book_cutoff_day,
+      monthlyFeeSen: settingsValues.monthly_fee_sen
+    };
+
+    let billedCount = 0;
+    let paidCount = 0;
+    let runningCount = 0;
+    let runningAmountSen = 0;
+    let arrearsHouseholds = 0;
+    let arrearsAmountSen = 0;
+    const topArrears: Array<{
+      household_id: number;
+      label: string;
+      arrears_months: number;
+      total_amount_sen: number;
+    }> = [];
+
+    try {
+      const cycle = billingCycleForDate(date, domainSettings);
+      for (const household of householdRows) {
+        const changes = statusChangesFor(db, household.id).map((row) => ({
+          status: row.status,
+          effectiveMonth: row.effective_month
+        }));
+        const allocationRows = allocationsForHousehold(db, household.id, date).map((row) => ({
+          billMonth: row.billMonth,
+          amountSen: row.amountSen,
+          isOpeningArrears: row.isOpeningArrears
+        }));
+        const result = arrearsFor({
+          household: {
+            billingStartMonth: household.billingStartMonth,
+            openingArrearsMonths: household.openingArrearsMonths
+          },
+          statusChanges: changes,
+          asOfDate: date,
+          existingAllocations: allocationRows,
+          settings: domainSettings
+        });
+
+        const billed = household.billingStartMonth <= cycle.billedMonth
+          && statusAt(changes, cycle.billedMonth) !== 'disita';
+        if (billed) {
+          billedCount += 1;
+          const activeAllocations = allocationRows
+            .filter((allocation) => allocation.billMonth === cycle.billedMonth)
+            .reduce((total, allocation) => total + (allocation.amountSen === 0 ? 0 : allocation.amountSen > 0 ? 1 : -1), 0);
+          if (activeAllocations > 0) {
+            paidCount += 1;
+          } else if (cycle.status === 'open' && result.running?.month === cycle.billedMonth) {
+            runningCount += 1;
+            runningAmountSen += result.running.amountSen;
+          }
+        }
+
+        if (result.activeArrearsMonths > 0) {
+          arrearsHouseholds += 1;
+          arrearsAmountSen += result.totalActiveAmountSen;
+          topArrears.push({
+            household_id: household.id,
+            label: household.label,
+            arrears_months: result.activeArrearsMonths,
+            total_amount_sen: result.totalActiveAmountSen
+          });
+        }
+      }
+
+      topArrears.sort((left, right) =>
+        right.total_amount_sen - left.total_amount_sen
+        || right.arrears_months - left.arrears_months
+        || (left.label < right.label ? -1 : left.label > right.label ? 1 : 0)
+      );
+      const hasCycle = householdRows.some((household) => household.billingStartMonth <= cycle.billedMonth);
+      return c.json({
+        date,
+        household_count: householdRows.length,
+        billed_month: hasCycle ? cycle.billedMonth : null,
+        cycle_status: hasCycle ? cycle.status : 'no_cycle',
+        billed_count: billedCount,
+        paid_count: paidCount,
+        running_count: runningCount,
+        running_amount_sen: runningAmountSen,
+        arrears_households: arrearsHouseholds,
+        arrears_amount_sen: arrearsAmountSen,
+        coverage_ratio: billedCount === 0 ? 0 : paidCount / billedCount,
+        top_arrears: topArrears.slice(0, 3)
+      });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Ringkasan iuran tidak dapat dihitung.' }, 400);
+    }
+  });
+
   api.get('/accounts', (c) => {
     const rows = db.select().from(accounts).orderBy(asc(accounts.id)).all();
     return c.json(rows.map((row) => ({ id: row.id, name: row.name })));
@@ -545,10 +650,11 @@ function serializeAllocationPlan(plan: ReturnType<typeof allocatePayment>) {
   }));
 }
 
-function allocationsForHousehold(db: AppDatabase, householdId: number): PaymentAllocationRow[] {
-  const paymentIds = db.select({ id: payments.id }).from(payments)
+function allocationsForHousehold(db: AppDatabase, householdId: number, asOfDate?: string): PaymentAllocationRow[] {
+  const paymentIds = db.select({ id: payments.id, paidOn: payments.paidOn }).from(payments)
     .where(eq(payments.householdId, householdId))
     .all()
+    .filter((row) => asOfDate === undefined || row.paidOn <= asOfDate)
     .map((row) => row.id);
   if (paymentIds.length === 0) {
     return [];
