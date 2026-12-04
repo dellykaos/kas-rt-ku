@@ -71,6 +71,44 @@ export const householdStatusChanges = sqliteTable('household_status_changes', {
   uniqueIndex('household_status_changes_household_month_unique').on(table.householdId, table.effectiveMonth)
 ]);
 
+
+export const bankImports = sqliteTable('bank_imports', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  autoCount: integer('auto_count').notNull().default(0),
+  manualCount: integer('manual_count').notNull().default(0),
+  duplicateCount: integer('duplicate_count').notNull().default(0),
+  pendingCount: integer('pending_count').notNull().default(0),
+  discardedCount: integer('discarded_count').notNull().default(0),
+  importedBy: integer('imported_by').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  createdAt: text('created_at').notNull()
+});
+
+export const bankTxMatches = sqliteTable('bank_tx_matches', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  dedupeKey: text('dedupe_key').notNull(),
+  txDate: text('tx_date').notNull(),
+  amountSen: integer('amount_sen').notNull(),
+  bookMonth: text('book_month').notNull(),
+  status: text('status', { enum: ['auto', 'manual', 'confirmed'] }).notNull(),
+  matchReason: text('match_reason').notNull(),
+  householdId: integer('household_id').references(() => households.id, { onDelete: 'restrict' }),
+  monthsCount: integer('months_count'),
+  paymentId: integer('payment_id').references(() => payments.id, { onDelete: 'restrict' }),
+  createdAt: text('created_at').notNull(),
+  resolvedAt: text('resolved_at')
+}, (table) => [
+  uniqueIndex('bank_tx_matches_dedupe_key_unique').on(table.dedupeKey)
+]);
+
+export const senderAliases = sqliteTable('sender_aliases', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  senderName: text('sender_name').notNull(),
+  householdId: integer('household_id').notNull().references(() => households.id, { onDelete: 'cascade' }),
+  createdAt: text('created_at').notNull()
+}, (table) => [
+  uniqueIndex('sender_aliases_sender_name_unique').on(table.senderName)
+]);
+
 export const sessions = sqliteTable('sessions', {
   tokenHash: text('token_hash').primaryKey(),
   userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),

@@ -5,13 +5,15 @@ import { formatRupiah } from '../shared/domain.js';
 import HouseholdsPage from './HouseholdsPage';
 import PaymentsPage from './PaymentsPage';
 import ArrearsPage from './ArrearsPage';
+import BankImportPage from './BankImportPage';
 
 type AuthState = 'loading' | 'setup' | 'login' | 'authenticated';
-type PageKey = 'rumah' | 'pembayaran' | 'tunggakan' | 'pengaturan';
+type PageKey = 'rumah' | 'pembayaran' | 'impor' | 'tunggakan' | 'pengaturan';
 
 const pages: Array<{ key: PageKey; label: string }> = [
   { key: 'rumah', label: 'Rumah' },
   { key: 'pembayaran', label: 'Pembayaran' },
+  { key: 'impor', label: 'Impor' },
   { key: 'tunggakan', label: 'Tunggakan' },
   { key: 'pengaturan', label: 'Pengaturan' }
 ];
@@ -69,6 +71,7 @@ export default function App() {
       <main className="page-canvas">
         {page === 'rumah' && <HouseholdsPage />}
         {page === 'pembayaran' && <PaymentsPage />}
+        {page === 'impor' && <BankImportPage />}
         {page === 'tunggakan' && <ArrearsPage />}
         {page === 'pengaturan' && <SettingsPage />}
       </main>

@@ -96,6 +96,41 @@ export type ArrearsResponse = {
   households: ArrearsRow[];
 };
 
+
+export type SenderAlias = {
+  id: number;
+  sender_name: string;
+  household_id: number;
+  created_at: string;
+};
+
+export type BankTxMatch = {
+  id: number;
+  dedupe_key: string;
+  tx_date: string;
+  amount_sen: number;
+  book_month: string;
+  status: 'auto' | 'manual' | 'confirmed';
+  match_reason: string;
+  household_id: number | null;
+  household_label: string | null;
+  months_count: number | null;
+  payment_id: number | null;
+  created_at: string;
+  resolved_at: string | null;
+};
+
+export type BankImportResponse = {
+  import_id: number;
+  auto_count: number;
+  manual_count: number;
+  duplicate_count: number;
+  pending_count: number;
+  discarded_count: number;
+  auto: BankTxMatch[];
+  manual: BankTxMatch[];
+};
+
 export type Settings = {
   billing_open_day: number;
   due_day: number;
