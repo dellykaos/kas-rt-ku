@@ -732,3 +732,153 @@ describe('payments API', () => {
     close();
   });
 });
+
+describe('arrears API', () => {
+  async function pay(app: ReturnType<typeof createApp>, cookie: string, householdId: number, paidOn: string, monthsCount: number) {
+    const response = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        household_id: householdId,
+        paid_on: paidOn,
+        months_count: monthsCount,
+        method: 'transfer',
+        account_id: 'bca'
+      })
+    });
+    expect(response.status).toBe(201);
+  }
+
+  it('menolak tanggal tidak valid', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+
+    const response = await app.request('/api/arrears?date=bukan-tanggal', { headers: { cookie } });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Tanggal harus memakai format YYYY-MM-DD.' });
+
+    close();
+  });
+
+  it('mengurutkan rumah dari total tunggakan terbesar dan memisahkan tagihan berjalan', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const sixA = await createHouseholdForPayment(app, cookie);
+    const ten = await createHouseholdForPayment(app, cookie, {
+      house_number: 10,
+      house_letter: '',
+      head_name: 'Kepala Fiktif 10'
+    });
+    const paidUp = await createHouseholdForPayment(app, cookie, {
+      house_number: 1,
+      house_letter: '',
+      head_name: 'Kepala Fiktif 1'
+    });
+    await pay(app, cookie, sixA.id, '2026-09-01', 1);
+    await pay(app, cookie, paidUp.id, '2026-09-01', 4);
+
+    const response = await app.request('/api/arrears?date=2026-12-06', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.date).toBe('2026-12-06');
+    expect(body.households.map((row: { household_label: string }) => row.household_label)).toEqual(['10', '6A']);
+
+    expect(body.households[0]).toMatchObject({
+      household_id: ten.id,
+      household_label: '10',
+      head_name: 'Kepala Fiktif 10',
+      arrears_months: 4,
+      total_amount_sen: 80_000_000,
+      running: null
+    });
+    expect(body.households[0].arrears.map((entry: { month: string }) => entry.month)).toEqual(['2026-09', '2026-10', '2026-11', '2026-12']);
+    expect(body.households[1]).toMatchObject({
+      household_id: sixA.id,
+      household_label: '6A',
+      arrears_months: 3,
+      total_amount_sen: 60_000_000,
+      running: null
+    });
+    expect(body.households[1].arrears.map((entry: { month: string }) => entry.month)).toEqual(['2026-10', '2026-11', '2026-12']);
+
+    close();
+  });
+
+  it('memisahkan iuran yang sudah dibuka tetapi belum jatuh tempo sebagai running', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+    await pay(app, cookie, household.id, '2026-09-01', 1);
+
+    const response = await app.request('/api/arrears?date=2026-11-25', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.households).toHaveLength(1);
+    expect(body.households[0].arrears.map((entry: { month: string }) => entry.month)).toEqual(['2026-10', '2026-11']);
+    expect(body.households[0].running).toEqual({ month: '2026-12', amount_sen: 20_000_000 });
+    expect(body.households[0].total_amount_sen).toBe(40_000_000);
+
+    close();
+  });
+
+  it('menghitung kembali bulan setelah rumah kembali dihuni tanpa mengaktifkan tunggakan pra-sita', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+    await pay(app, cookie, household.id, '2026-09-01', 1);
+    for (const change of [
+      { status: 'disita', effective_month: '2027-01' },
+      { status: 'dihuni', effective_month: '2027-06' }
+    ]) {
+      const status = await app.request(`/api/households/${household.id}/status-changes`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify(change)
+      });
+      expect(status.status).toBe(201);
+    }
+
+    const response = await app.request('/api/arrears?date=2027-06-10', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.households).toHaveLength(1);
+    expect(body.households[0].arrears.map((entry: { month: string; frozen: boolean }) => [entry.month, entry.frozen])).toEqual([
+      ['2026-10', true],
+      ['2026-11', true],
+      ['2026-12', true],
+      ['2027-06', false]
+    ]);
+    expect(body.households[0].arrears_months).toBe(1);
+    expect(body.households[0].total_amount_sen).toBe(20_000_000);
+
+    close();
+  });
+
+  it('menandai tunggakan pra-sita dan blok lama sebagai frozen tanpa menghitung total aktif', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie, { opening_arrears_months: 1 });
+    await pay(app, cookie, household.id, '2026-09-01', 1);
+    const status = await app.request(`/api/households/${household.id}/status-changes`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ status: 'disita', effective_month: '2026-12' })
+    });
+    expect(status.status).toBe(201);
+
+    const response = await app.request('/api/arrears?date=2026-12-06', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.households).toHaveLength(1);
+    expect(body.households[0].arrears.map((entry: { month: string; frozen: boolean }) => [entry.month, entry.frozen])).toEqual([
+      ['2026-08', true],
+      ['2026-10', true],
+      ['2026-11', true]
+    ]);
+    expect(body.households[0].arrears_months).toBe(0);
+    expect(body.households[0].total_amount_sen).toBe(0);
+    expect(body.households[0].running).toBeNull();
+
+    close();
+  });
+});

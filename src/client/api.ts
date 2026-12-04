@@ -74,6 +74,28 @@ export type PaymentEntry = {
   allocations: PaymentAllocation[];
 };
 
+export type ArrearsMonthEntry = {
+  month: string;
+  amount_sen: number;
+  is_opening_arrears: boolean;
+  frozen: boolean;
+};
+
+export type ArrearsRow = {
+  household_id: number;
+  household_label: string;
+  head_name: string;
+  arrears: ArrearsMonthEntry[];
+  arrears_months: number;
+  total_amount_sen: number;
+  running: { month: string; amount_sen: number } | null;
+};
+
+export type ArrearsResponse = {
+  date: string;
+  households: ArrearsRow[];
+};
+
 export type Settings = {
   billing_open_day: number;
   due_day: number;

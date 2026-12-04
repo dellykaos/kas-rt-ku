@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allocatePayment, bookMonth, formatRupiah, parseHouseholdCsv, statusAt, uniqueCode, validateHouseholdInput, validateHouseNumber } from './domain.js';
+import { allocatePayment, arrearsFor, bookMonth, formatRupiah, parseHouseholdCsv, statusAt, uniqueCode, validateHouseholdInput, validateHouseNumber } from './domain.js';
 
 describe('bookMonth', () => {
   it('memetakan tanggal 25 bulan sebelumnya sampai 24 bulan berjalan ke bulan buku berjalan', () => {
@@ -307,5 +307,157 @@ describe('allocatePayment', () => {
       existingAllocations: [],
       settings
     })).toThrow('Jumlah bulan harus berupa integer 1 sampai 12.');
+  });
+});
+
+
+describe('arrearsFor', () => {
+  const settings = {
+    billingOpenDay: 25,
+    dueDay: 5,
+    bookCutoffDay: 24,
+    monthlyFeeSen: 20_000_000
+  };
+  const household = { billingStartMonth: '2026-09', openingArrearsMonths: 0 };
+  const paidSeptember = [{ billMonth: '2026-09', amountSen: 20_000_000, isOpeningArrears: false }];
+
+  function calculate(asOfDate: string, overrides: Partial<Parameters<typeof arrearsFor>[0]> = {}) {
+    return arrearsFor({
+      household,
+      statusChanges: [],
+      asOfDate,
+      existingAllocations: paidSeptember,
+      settings,
+      ...overrides
+    });
+  }
+
+  function months(result: ReturnType<typeof arrearsFor>) {
+    return result.arrears.map((entry) => entry.month);
+  }
+
+  it('24 November 2026 menghitung Oktober dan November sebagai tunggakan tanpa tagihan berjalan', () => {
+    const result = calculate('2026-11-24');
+
+    expect(months(result)).toEqual(['2026-10', '2026-11']);
+    expect(result.totalActiveAmountSen).toBe(40_000_000);
+    expect(result.activeArrearsMonths).toBe(2);
+    expect(result.running).toBeNull();
+  });
+
+  it('25 November 2026 membuka Desember sebagai tagihan berjalan, bukan tunggakan', () => {
+    const result = calculate('2026-11-25');
+
+    expect(months(result)).toEqual(['2026-10', '2026-11']);
+    expect(result.running).toEqual({ month: '2026-12', amountSen: 20_000_000 });
+    expect(result.totalActiveAmountSen).toBe(40_000_000);
+  });
+
+  it('5 Desember 2026 tetap memisahkan Desember sebagai tagihan berjalan sampai jatuh tempo', () => {
+    const result = calculate('2026-12-05');
+
+    expect(months(result)).toEqual(['2026-10', '2026-11']);
+    expect(result.running).toEqual({ month: '2026-12', amountSen: 20_000_000 });
+  });
+
+  it('6 Desember 2026 memindahkan Desember ke tunggakan', () => {
+    const result = calculate('2026-12-06');
+
+    expect(months(result)).toEqual(['2026-10', '2026-11', '2026-12']);
+    expect(result.totalActiveAmountSen).toBe(60_000_000);
+    expect(result.activeArrearsMonths).toBe(3);
+    expect(result.running).toBeNull();
+  });
+
+  it('tidak menghitung bulan sebelum bulan mulai iuran', () => {
+    const result = calculate('2026-09-06', {
+      existingAllocations: []
+    });
+
+    expect(months(result)).toEqual(['2026-09']);
+  });
+
+  it('menghitung sisa blok tunggakan lama sebagai tunggakan tertua dengan nominal per bulan', () => {
+    const result = calculate('2026-12-06', {
+      household: { billingStartMonth: '2026-09', openingArrearsMonths: 2 }
+    });
+
+    expect(result.arrears.map((entry) => ({ month: entry.month, isOpeningArrears: entry.isOpeningArrears }))).toEqual([
+      { month: '2026-07', isOpeningArrears: true },
+      { month: '2026-08', isOpeningArrears: true },
+      { month: '2026-10', isOpeningArrears: false },
+      { month: '2026-11', isOpeningArrears: false },
+      { month: '2026-12', isOpeningArrears: false }
+    ]);
+    expect(result.totalActiveAmountSen).toBe(100_000_000);
+  });
+
+  it('mengurangi blok tunggakan lama dengan alokasi tunggakan lama yang aktif', () => {
+    const result = calculate('2026-12-06', {
+      household: { billingStartMonth: '2026-09', openingArrearsMonths: 2 },
+      existingAllocations: [
+        ...paidSeptember,
+        { billMonth: '2026-07', amountSen: 20_000_000, isOpeningArrears: true }
+      ]
+    });
+
+    expect(result.arrears.filter((entry) => entry.isOpeningArrears).map((entry) => entry.month)).toEqual(['2026-08']);
+  });
+
+  it('mengabaikan alokasi tunggakan lama yang sudah reversal', () => {
+    const result = calculate('2026-12-06', {
+      household: { billingStartMonth: '2026-09', openingArrearsMonths: 1 },
+      existingAllocations: [
+        ...paidSeptember,
+        { billMonth: '2026-08', amountSen: 20_000_000, isOpeningArrears: true },
+        { billMonth: '2026-08', amountSen: -20_000_000, isOpeningArrears: true }
+      ]
+    });
+
+    expect(result.arrears.filter((entry) => entry.isOpeningArrears).map((entry) => entry.month)).toEqual(['2026-08']);
+  });
+
+  it('menandai tunggakan pra-sita frozen dan tidak menagih bulan sejak disita', () => {
+    const result = calculate('2027-01-10', {
+      household: { billingStartMonth: '2026-09', openingArrearsMonths: 1 },
+      statusChanges: [{ status: 'disita', effectiveMonth: '2027-01' }]
+    });
+
+    expect(months(result)).toEqual(['2026-08', '2026-10', '2026-11', '2026-12']);
+    expect(result.arrears.every((entry) => entry.frozen)).toBe(true);
+    expect(result.activeArrearsMonths).toBe(0);
+    expect(result.totalActiveAmountSen).toBe(0);
+    expect(result.running).toBeNull();
+  });
+
+  it('tidak menyertakan bulan selama disita setelah rumah kembali dihuni', () => {
+    const result = calculate('2027-06-10', {
+      statusChanges: [
+        { status: 'disita', effectiveMonth: '2027-01' },
+        { status: 'dihuni', effectiveMonth: '2027-06' }
+      ]
+    });
+
+    expect(months(result)).toEqual(['2026-10', '2026-11', '2026-12', '2027-06']);
+    expect(result.arrears.map((entry) => [entry.month, entry.frozen])).toEqual([
+      ['2026-10', true],
+      ['2026-11', true],
+      ['2026-12', true],
+      ['2027-06', false]
+    ]);
+    expect(result.activeArrearsMonths).toBe(1);
+    expect(result.totalActiveAmountSen).toBe(20_000_000);
+  });
+
+  it('bulan yang sudah dibayar di muka tidak muncul saat bulan itu dibuka atau jatuh tempo', () => {
+    const result = calculate('2026-12-06', {
+      existingAllocations: [
+        ...paidSeptember,
+        { billMonth: '2026-12', amountSen: 20_000_000, isOpeningArrears: false }
+      ]
+    });
+
+    expect(months(result)).toEqual(['2026-10', '2026-11']);
+    expect(result.running).toBeNull();
   });
 });
