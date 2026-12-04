@@ -1,4 +1,4 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, gte, lte, sql } from 'drizzle-orm';
 import type { AppDatabase } from './db/index.js';
 import { accounts, cashBookSettings, cashTransactions, expenseCategories, payments, settings } from './db/schema.js';
 import { bookMonth, isValidMonth } from '../shared/domain.js';
@@ -15,6 +15,38 @@ export class CashServiceError extends Error {
 }
 
 type CashTransactionRow = typeof cashTransactions.$inferSelect;
+export type CashTransactionMetaRow = Omit<CashTransactionRow, 'receiptImage' | 'receiptMime'> & { hasReceipt: number };
+
+export const cashTransactionMetaColumns = {
+  id: cashTransactions.id,
+  txDate: cashTransactions.txDate,
+  accountId: cashTransactions.accountId,
+  kind: cashTransactions.kind,
+  categoryId: cashTransactions.categoryId,
+  description: cashTransactions.description,
+  amountSen: cashTransactions.amountSen,
+  transferToAccountId: cashTransactions.transferToAccountId,
+  entryKind: cashTransactions.entryKind,
+  reversesTxId: cashTransactions.reversesTxId,
+  idempotencyKey: cashTransactions.idempotencyKey,
+  recordedBy: cashTransactions.recordedBy,
+  createdAt: cashTransactions.createdAt,
+  hasReceipt: sql<number>`${cashTransactions.receiptImage} is not null`
+} as const;
+
+export const cashLedgerTransactionColumns = {
+  txDate: cashTransactions.txDate,
+  kind: cashTransactions.kind,
+  accountId: cashTransactions.accountId,
+  transferToAccountId: cashTransactions.transferToAccountId,
+  amountSen: cashTransactions.amountSen
+} as const;
+
+function metaTransactionById(db: AppDatabase, id: number) {
+  return db.select(cashTransactionMetaColumns).from(cashTransactions)
+    .where(eq(cashTransactions.id, id))
+    .get();
+}
 
 export function jakartaDateString(date: Date): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -138,7 +170,7 @@ export function createExpenseCategory(db: AppDatabase, nameValue: unknown) {
 
 export function createCashTransaction(db: AppDatabase, input: CashTransactionInput, userId: number) {
   if (input.idempotencyKey) {
-    const existing = db.select().from(cashTransactions).where(eq(cashTransactions.idempotencyKey, input.idempotencyKey)).get();
+    const existing = db.select(cashTransactionMetaColumns).from(cashTransactions).where(eq(cashTransactions.idempotencyKey, input.idempotencyKey)).get();
     if (existing) {
       return { row: existing, created: false };
     }
@@ -174,7 +206,7 @@ export function createCashTransaction(db: AppDatabase, input: CashTransactionInp
   }
 
   try {
-    const row = db.insert(cashTransactions).values({
+    const inserted = db.insert(cashTransactions).values({
       txDate: input.txDate,
       accountId: input.accountId,
       kind: input.kind,
@@ -189,11 +221,15 @@ export function createCashTransaction(db: AppDatabase, input: CashTransactionInp
       idempotencyKey: input.idempotencyKey,
       recordedBy: userId,
       createdAt: new Date().toISOString()
-    }).returning().get();
+    }).returning({ id: cashTransactions.id }).get();
+    const row = metaTransactionById(db, inserted.id);
+    if (!row) {
+      throw new Error('Transaksi kas gagal dibaca setelah disimpan.');
+    }
     return { row, created: true };
   } catch (error) {
     if (input.idempotencyKey) {
-      const existing = db.select().from(cashTransactions).where(eq(cashTransactions.idempotencyKey, input.idempotencyKey)).get();
+      const existing = db.select(cashTransactionMetaColumns).from(cashTransactions).where(eq(cashTransactions.idempotencyKey, input.idempotencyKey)).get();
       if (existing) {
         return { row: existing, created: false };
       }
@@ -206,14 +242,14 @@ export function reverseCashTransaction(db: AppDatabase, idValue: string, userId:
   if (!/^\d+$/.test(idValue)) {
     throw new CashServiceError('Transaksi kas tidak ditemukan.', 404);
   }
-  const original = db.select().from(cashTransactions).where(eq(cashTransactions.id, Number(idValue))).get();
+  const original = metaTransactionById(db, Number(idValue));
   if (!original) {
     throw new CashServiceError('Transaksi kas tidak ditemukan.', 404);
   }
   if (original.entryKind !== 'normal') {
     throw new CashServiceError('Entri reversal tidak dapat dibatalkan lagi.', 400);
   }
-  const existing = db.select().from(cashTransactions).where(eq(cashTransactions.reversesTxId, original.id)).get();
+  const existing = db.select(cashTransactionMetaColumns).from(cashTransactions).where(eq(cashTransactions.reversesTxId, original.id)).get();
   if (existing) {
     return { row: existing, created: false };
   }
@@ -226,7 +262,7 @@ export function reverseCashTransaction(db: AppDatabase, idValue: string, userId:
   }
 
   try {
-    const row = db.insert(cashTransactions).values({
+    const inserted = db.insert(cashTransactions).values({
       txDate,
       accountId: original.accountId,
       kind: original.kind,
@@ -241,10 +277,14 @@ export function reverseCashTransaction(db: AppDatabase, idValue: string, userId:
       idempotencyKey: null,
       recordedBy: userId,
       createdAt: new Date().toISOString()
-    }).returning().get();
+    }).returning({ id: cashTransactions.id }).get();
+    const row = metaTransactionById(db, inserted.id);
+    if (!row) {
+      throw new Error('Entri reversal gagal dibaca setelah disimpan.');
+    }
     return { row, created: true };
   } catch (error) {
-    const concurrent = db.select().from(cashTransactions).where(eq(cashTransactions.reversesTxId, original.id)).get();
+    const concurrent = db.select(cashTransactionMetaColumns).from(cashTransactions).where(eq(cashTransactions.reversesTxId, original.id)).get();
     if (concurrent) {
       return { row: concurrent, created: false };
     }
@@ -256,19 +296,33 @@ export function findCashTransaction(db: AppDatabase, idValue: string) {
   if (!/^\d+$/.test(idValue)) {
     return null;
   }
-  return db.select().from(cashTransactions).where(eq(cashTransactions.id, Number(idValue))).get() ?? null;
+  return metaTransactionById(db, Number(idValue)) ?? null;
+}
+
+export function readReceiptImage(db: AppDatabase, idValue: string) {
+  if (!/^\d+$/.test(idValue)) {
+    return null;
+  }
+  return db.select({
+    id: cashTransactions.id,
+    receiptImage: cashTransactions.receiptImage,
+    receiptMime: cashTransactions.receiptMime
+  }).from(cashTransactions).where(eq(cashTransactions.id, Number(idValue))).get() ?? null;
 }
 
 export function listCashTransactions(db: AppDatabase, month: string) {
   const cutoff = readCutoffSettings(db);
   const period = cashBookPeriod(month, cutoff);
-  return db.select().from(cashTransactions)
+  return db.select(cashTransactionMetaColumns).from(cashTransactions)
+    .where(and(
+      gte(cashTransactions.txDate, period.startDate),
+      lte(cashTransactions.txDate, period.endDate)
+    ))
     .orderBy(asc(cashTransactions.txDate), asc(cashTransactions.id))
-    .all()
-    .filter((row) => row.txDate >= period.startDate && row.txDate <= period.endDate);
+    .all();
 }
 
-export function serializeCashTransaction(row: CashTransactionRow) {
+export function serializeCashTransaction(row: CashTransactionMetaRow) {
   return {
     id: row.id,
     txDate: row.txDate,
@@ -282,7 +336,7 @@ export function serializeCashTransaction(row: CashTransactionRow) {
     reversesTxId: row.reversesTxId,
     recordedBy: row.recordedBy,
     createdAt: row.createdAt,
-    hasReceipt: row.receiptImage !== null
+    hasReceipt: Boolean(row.hasReceipt)
   };
 }
 
@@ -306,25 +360,19 @@ export function getCashBook(db: AppDatabase, month: string, asOfDate?: string) {
   const cutoff = readCutoffSettings(db);
   const accountRows = db.select().from(accounts).orderBy(asc(accounts.id)).all();
   const paymentRows = db.select().from(payments).all();
-  const transactionRows = db.select().from(cashTransactions).all();
+  const transactionRows = db.select(cashLedgerTransactionColumns).from(cashTransactions).all();
   return calculateCashLedger({
     openingMonth: opening.cashOpeningMonth,
     period: month,
     settings: cutoff,
     accounts: accountRows.map((row) => ({ id: row.id, openingBalanceSen: row.openingBalanceSen })),
     payments: paymentRows.map((row) => ({ accountId: row.accountId, paidOn: row.paidOn, amountSen: row.amountSen })),
-    cashTransactions: transactionRows.map((row) => ({
-      txDate: row.txDate,
-      kind: row.kind,
-      accountId: row.accountId,
-      transferToAccountId: row.transferToAccountId,
-      amountSen: row.amountSen
-    })),
+    cashTransactions: transactionRows,
     asOfDate
   });
 }
 
-export function updateReceipt(db: AppDatabase, row: CashTransactionRow, image: Buffer, mime: string) {
+export function updateReceipt(db: AppDatabase, row: Pick<CashTransactionRow, 'id'>, image: Buffer, mime: string) {
   requireConfirmedCashOpening(db);
   db.update(cashTransactions).set({
     receiptImage: image,

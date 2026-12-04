@@ -3,7 +3,7 @@ import { createApp } from './app.js';
 import { createDatabase } from './db/index.js';
 import { accounts, cashBookSettings, cashTransactions, households, payments } from './db/schema.js';
 import { eq } from 'drizzle-orm';
-import { confirmCashOpening, jakartaDateString } from './cash-book.js';
+import { cashLedgerTransactionColumns, cashTransactionMetaColumns, confirmCashOpening, jakartaDateString, listCashTransactions } from './cash-book.js';
 
 function makeApp() {
   const database = createDatabase(':memory:');
@@ -561,6 +561,137 @@ describe('expense category dan receipt API', () => {
       const response = await app.request(path);
       expect(response.status).toBe(401);
     }
+    close();
+  });
+});
+
+describe('penguncian cutoff buku setelah opening', () => {
+  async function putSettings(app: ReturnType<typeof createApp>, cookie: string, values: Record<string, unknown>) {
+    return app.request('/api/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify(values)
+    });
+  }
+
+  it('menolak perubahan cutoff dua arah setelah confirm dan titik awal/saldo tetap stabil', async () => {
+    const { app, close, cookie } = await makeAuthedApp();
+    const confirm = await app.request('/api/cash-opening/confirm', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ month: '2026-01', balances: { bca: 100_000, cash: 0 } })
+    });
+    expect(confirm.status).toBe(201);
+
+    const created = await createTransaction(app, cookie, {
+      txDate: '2025-12-25',
+      amountSen: 10_000,
+      period: '2026-01',
+      idempotencyKey: 'tx-cutoff-repro'
+    });
+    expect(created.status).toBe(201);
+
+    const before = await app.request('/api/cash-book?month=2026-01', { headers: { cookie } });
+    const beforeBody = await before.json();
+    expect(beforeBody.startDate).toBe('2025-12-25');
+    expect(beforeBody.accounts.find((row: { accountId: string }) => row.accountId === 'bca').closingBalanceSen).toBe(90_000);
+
+    for (const day of [28, 20]) {
+      const rejected = await putSettings(app, cookie, { book_cutoff_day: day });
+      expect(rejected.status).toBe(409);
+      expect(await rejected.json()).toEqual({ error: 'BOOK_CUTOFF_LOCKED' });
+    }
+
+    const settingsAfter = await app.request('/api/settings', { headers: { cookie } });
+    expect((await settingsAfter.json()).book_cutoff_day).toBe(24);
+
+    const after = await app.request('/api/cash-book?month=2026-01', { headers: { cookie } });
+    const afterBody = await after.json();
+    expect(afterBody.startDate).toBe('2025-12-25');
+    expect(afterBody.accounts.find((row: { accountId: string }) => row.accountId === 'bca').closingBalanceSen).toBe(90_000);
+
+    const list = await app.request('/api/cash-transactions?month=2026-01', { headers: { cookie } });
+    expect(await list.json()).toHaveLength(1);
+    close();
+  });
+
+  it('tetap mengizinkan nilai cutoff yang sama dan pengaturan lain setelah confirm', async () => {
+    const { app, close, cookie } = await makeAuthedApp();
+    await confirmOpening(app, cookie);
+
+    const same = await putSettings(app, cookie, { book_cutoff_day: 24 });
+    expect(same.status).toBe(200);
+
+    const other = await putSettings(app, cookie, { treasurer_name: 'Bendahara Fiktif', billing_open_day: 26 });
+    expect(other.status).toBe(200);
+    close();
+  });
+
+  it('mengizinkan perubahan cutoff sebelum opening dikonfirmasi', async () => {
+    const { app, close, cookie } = await makeAuthedApp();
+    const changed = await putSettings(app, cookie, { book_cutoff_day: 28 });
+    expect(changed.status).toBe(200);
+    expect((await changed.json()).book_cutoff_day).toBe(28);
+    close();
+  });
+});
+
+describe('proyeksi query tanpa blob nota', () => {
+  it('seleksi metadata dan ledger tidak memuat kolom receipt_image maupun receipt_mime', () => {
+    const { db, close } = makeApp();
+    const metaQuery = db.select(cashTransactionMetaColumns).from(cashTransactions).toSQL();
+    expect(metaQuery.sql).not.toMatch(/"receipt_image"\s*(,|\sfrom\s)/);
+    expect(metaQuery.sql).not.toMatch(/"receipt_mime"\s*(,|\sfrom\s)/);
+    expect(metaQuery.sql).toContain('is not null');
+
+    const ledgerQuery = db.select(cashLedgerTransactionColumns).from(cashTransactions).toSQL();
+    expect(ledgerQuery.sql).not.toContain('receipt');
+    close();
+  });
+
+  it('jalur daftar tidak menyeleksi blob meski nota tersimpan dan menyaring tanggal periode', async () => {
+    const { app, db, close, cookie } = await makeAuthedApp();
+    await confirmOpening(app, cookie);
+    const created = await createTransaction(app, cookie);
+    const tx = await created.json();
+
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const form = new FormData();
+    form.set('receipt', new File([png], 'nota.png', { type: 'image/png' }));
+    const upload = await app.request(`/api/cash-transactions/${tx.id}/receipt`, {
+      method: 'POST',
+      headers: { cookie },
+      body: form
+    });
+    expect(upload.status).toBe(200);
+
+    db.insert(cashTransactions).values({
+      txDate: '2026-01-25',
+      accountId: 'bca',
+      kind: 'expense',
+      categoryId: 1,
+      description: 'Di luar periode Januari',
+      amountSen: 1_000,
+      transferToAccountId: null,
+      receiptImage: Buffer.from(png),
+      receiptMime: 'image/png',
+      entryKind: 'normal',
+      reversesTxId: null,
+      idempotencyKey: null,
+      recordedBy: 1,
+      createdAt: new Date().toISOString()
+    }).run();
+
+    const rows = listCashTransactions(db, '2026-01');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(tx.id);
+    expect('receiptImage' in rows[0]).toBe(false);
+    expect('receiptMime' in rows[0]).toBe(false);
+    expect(rows[0].hasReceipt).toBe(1);
+
+    const february = listCashTransactions(db, '2026-02');
+    expect(february).toHaveLength(1);
+    expect(february[0].description).toBe('Di luar periode Januari');
     close();
   });
 });

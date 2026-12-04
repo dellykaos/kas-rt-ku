@@ -21,6 +21,7 @@ import {
   listCashTransactions,
   listExpenseCategories,
   readCashOpening,
+  readReceiptImage,
   reverseCashTransaction,
   serializeCashTransaction,
   updateReceipt
@@ -140,6 +141,12 @@ export function createApi(db: AppDatabase) {
     const validation = validateSettingsPatch(body);
     if (!validation.ok) {
       return c.json({ error: validation.error }, 400);
+    }
+
+    if (validation.values.book_cutoff_day !== undefined
+      && validation.values.book_cutoff_day !== readSettings(db).book_cutoff_day
+      && readCashOpening(db).status === 'confirmed') {
+      return c.json({ error: 'BOOK_CUTOFF_LOCKED' }, 409);
     }
 
     for (const [key, value] of Object.entries(validation.values)) {
@@ -561,7 +568,7 @@ export function createApi(db: AppDatabase) {
   });
 
   api.get('/cash-transactions/:id/receipt', (c) => {
-    const row = findCashTransaction(db, c.req.param('id'));
+    const row = readReceiptImage(db, c.req.param('id'));
     if (!row?.receiptImage || !row.receiptMime) {
       return c.json({ error: 'Foto nota tidak ditemukan.' }, 404);
     }
