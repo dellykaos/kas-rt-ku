@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { createDatabase } from './db/index.js';
-import { accounts, cashBookSettings, cashTransactions } from './db/schema.js';
+import { accounts, cashBookSettings, cashTransactions, households, payments } from './db/schema.js';
 import { eq } from 'drizzle-orm';
 import { confirmCashOpening, jakartaDateString } from './cash-book.js';
 
@@ -101,7 +101,7 @@ describe('cash opening API', () => {
   });
 
   it('konfirmasi bersaing hanya satu berhasil dan kegagalan transaksi tidak mengubah akun pertama', async () => {
-    const { app, db, close, cookie } = await makeAuthedApp();
+    const { app, close, cookie } = await makeAuthedApp();
 
     const concurrent = await Promise.all([
       confirmOpening(app, cookie),
@@ -257,6 +257,55 @@ describe('cash transaction API', () => {
 
     const february = await createTransaction(app, cookie, { txDate: '2026-01-28', period: '2026-02', idempotencyKey: 'feb' });
     expect(february.status).toBe(201);
+
+    for (const amountSen of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const invalid = await createTransaction(app, cookie, { amountSen, idempotencyKey: `amount-${amountSen}` });
+      expect(invalid.status).toBe(400);
+    }
+    close();
+  });
+
+  it('memakai nominal aktual payments dan mengabaikan payments sebelum titik awal kas', async () => {
+    const { app, db, close, cookie } = await makeAuthedApp();
+    const household = db.insert(households).values({
+      houseNumber: 6,
+      houseLetter: 'A',
+      label: '6A',
+      uniqueCode: 61,
+      headName: 'Kepala Fiktif',
+      waPhone: null,
+      billingStartMonth: '2025-01',
+      openingArrearsMonths: 0,
+      createdAt: new Date().toISOString()
+    }).returning().get();
+    for (const [paidOn, amountSen, key] of [
+      ['2025-12-24', 999_999, 'before-opening-payment'],
+      ['2026-01-05', 20_006_100, 'actual-payment']
+    ] as const) {
+      db.insert(payments).values({
+        householdId: household.id,
+        paidOn,
+        monthsCount: 1,
+        amountSen,
+        method: 'transfer',
+        accountId: 'bca',
+        entryKind: 'normal',
+        reversesPaymentId: null,
+        idempotencyKey: key,
+        recordedBy: 1,
+        createdAt: new Date().toISOString()
+      }).run();
+    }
+    await confirmOpening(app, cookie);
+
+    const ledger = await app.request('/api/cash-book?month=2026-01', { headers: { cookie } });
+    const body = await ledger.json();
+    expect(body.totalIncomeSen).toBe(20_006_100);
+    expect(body.accounts.find((row: { accountId: string }) => row.accountId === 'bca')).toMatchObject({
+      openingBalanceSen: 1_000_000_000,
+      incomeSen: 20_006_100,
+      closingBalanceSen: 1_020_006_100
+    });
     close();
   });
 
@@ -268,6 +317,11 @@ describe('cash transaction API', () => {
       kind: 'transfer', categoryId: null, transferToAccountId: 'bca', idempotencyKey: 'same'
     });
     expect(sameAccount.status).toBe(400);
+
+    const missingDestination = await createTransaction(app, cookie, {
+      kind: 'transfer', categoryId: null, transferToAccountId: 'akun-tidak-ada', idempotencyKey: 'missing-destination'
+    });
+    expect(missingDestination.status).toBe(400);
 
     const transfer = await createTransaction(app, cookie, {
       kind: 'transfer', categoryId: null, transferToAccountId: 'cash', amountSen: 50_000_000, idempotencyKey: 'transfer'

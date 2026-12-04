@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { dirname } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import * as schema from './schema.js';
 import { accounts, cashBookSettings, expenseCategories, settings } from './schema.js';
 
@@ -28,6 +28,7 @@ export function createDatabase(dbPath = process.env.DB_PATH ?? './data/kas-rt.db
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');
   const db = drizzle(sqlite, { schema });
+  backupBeforeMigration(sqlite, dbPath, './drizzle');
   migrate(db, { migrationsFolder: './drizzle' });
   seed(db);
   return {
@@ -35,6 +36,33 @@ export function createDatabase(dbPath = process.env.DB_PATH ?? './data/kas-rt.db
     sqlite,
     close: () => sqlite.close()
   };
+}
+
+
+function backupBeforeMigration(sqlite: Database.Database, dbPath: string, migrationsFolder: string) {
+  if (dbPath === ':memory:' || !existsSync(dbPath) || statSync(dbPath).size === 0) {
+    return;
+  }
+  const journal = JSON.parse(readFileSync(`${migrationsFolder}/meta/_journal.json`, 'utf8')) as {
+    entries: Array<{ when: number }>;
+  };
+  const newestMigration = Math.max(...journal.entries.map((entry) => entry.when));
+  let latestApplied = 0;
+  try {
+    const row = sqlite.prepare('SELECT created_at FROM __drizzle_migrations ORDER BY created_at DESC LIMIT 1').get() as
+      { created_at: number } | undefined;
+    latestApplied = Number(row?.created_at ?? 0);
+  } catch {
+    latestApplied = 0;
+  }
+  const tableCount = sqlite.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").get() as { count: number };
+  if (tableCount.count === 0 || latestApplied >= newestMigration) {
+    return;
+  }
+
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '');
+  const backupPath = `${dbPath}.pre-migration-${timestamp}.bak`;
+  sqlite.exec(`VACUUM INTO '${backupPath.replace(/'/g, "''")}'`);
 }
 
 function seed(db: AppDatabase) {

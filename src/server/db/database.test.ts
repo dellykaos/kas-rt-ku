@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as schema from './schema.js';
@@ -140,7 +140,16 @@ describe('migrasi kas dari database M2', () => {
       });
       expect(readCashOpening(migrated.db).status).toBe('unconfigured');
       expect(migrated.db.select().from(expenseCategories).all().map((row) => row.name)).toContain('Koreksi saldo');
+      const backups = readdirSync(tempRoot).filter((name) => name.includes('.pre-migration-') && name.endsWith('.bak'));
+      expect(backups).toHaveLength(1);
+      const backup = new Database(join(tempRoot, backups[0]), { readonly: true });
+      expect(backup.prepare('SELECT count(*) AS count FROM payments').get()).toEqual({ count: 1 });
+      backup.close();
       migrated.close();
+
+      const reopened = createDatabase(dbPath);
+      expect(readdirSync(tempRoot).filter((name) => name.includes('.pre-migration-') && name.endsWith('.bak'))).toHaveLength(1);
+      reopened.close();
     } finally {
       rmSync(tempRoot, { recursive: true, force: true });
     }

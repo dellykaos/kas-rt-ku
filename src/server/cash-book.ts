@@ -108,7 +108,7 @@ export function requireConfirmedCashOpening(db: AppDatabase) {
   if (!row?.confirmedAt || !row.cashOpeningMonth) {
     throw new CashServiceError('CASH_OPENING_REQUIRED', 409);
   }
-  return row;
+  return { ...row, cashOpeningMonth: row.cashOpeningMonth };
 }
 
 export function listExpenseCategories(db: AppDatabase) {
@@ -146,7 +146,7 @@ export function createCashTransaction(db: AppDatabase, input: CashTransactionInp
 
   const opening = requireConfirmedCashOpening(db);
   const cutoff = readCutoffSettings(db);
-  const openingStartDate = cashBookPeriod(opening.cashOpeningMonth!, cutoff).startDate;
+  const openingStartDate = cashBookPeriod(opening.cashOpeningMonth, cutoff).startDate;
   if (input.txDate < openingStartDate) {
     throw new CashServiceError('BEFORE_CASH_OPENING', 422);
   }
@@ -221,7 +221,7 @@ export function reverseCashTransaction(db: AppDatabase, idValue: string, userId:
   const opening = requireConfirmedCashOpening(db);
   const cutoff = readCutoffSettings(db);
   const txDate = jakartaDateString(new Date());
-  if (txDate < cashBookPeriod(opening.cashOpeningMonth!, cutoff).startDate) {
+  if (txDate < cashBookPeriod(opening.cashOpeningMonth, cutoff).startDate) {
     throw new CashServiceError('BEFORE_CASH_OPENING', 422);
   }
 
