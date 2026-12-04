@@ -37,6 +37,42 @@ function parseLocalDate(value: string): Date {
   return date;
 }
 
+export function isValidDate(value: string): boolean {
+  try {
+    parseLocalDate(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type BillingCycle = {
+  billedMonth: string;
+  dueDate: string;
+  status: 'open' | 'due_passed';
+};
+
+export function billingCycleForDate(
+  asOfDate: string,
+  settings: BillingSettings & { dueDay: number }
+): BillingCycle {
+  if (!Number.isInteger(settings.billingOpenDay) || settings.billingOpenDay < 1 || settings.billingOpenDay > 28
+    || !Number.isInteger(settings.dueDay) || settings.dueDay < 1 || settings.dueDay > 28) {
+    throw new Error('Tanggal pengaturan harus berupa integer 1 sampai 28.');
+  }
+  const asOf = parseLocalDate(asOfDate);
+  const asOfMonth = `${asOf.getFullYear()}-${String(asOf.getMonth() + 1).padStart(2, '0')}`;
+  const billedMonth = asOf.getDate() >= settings.billingOpenDay
+    ? addMonths(asOfMonth, 1)
+    : asOfMonth;
+  const dueDate = `${billedMonth}-${String(settings.dueDay).padStart(2, '0')}`;
+  return {
+    billedMonth,
+    dueDate,
+    status: asOf.getTime() <= parseLocalDate(dueDate).getTime() ? 'open' : 'due_passed'
+  };
+}
+
 export function uniqueCode(houseNumber: number, houseLetter: string): number {
   const validation = validateHouseNumber(houseNumber, houseLetter);
   if (!validation.ok) {
@@ -445,9 +481,7 @@ export function arrearsFor(input: ArrearsInput): ArrearsResult {
 
   const asOf = parseLocalDate(input.asOfDate);
   const asOfMonth = `${asOf.getFullYear()}-${String(asOf.getMonth() + 1).padStart(2, '0')}`;
-  const latestOpenedMonth = asOf.getDate() >= input.settings.billingOpenDay
-    ? addMonths(asOfMonth, 1)
-    : asOfMonth;
+  const latestOpenedMonth = billingCycleForDate(input.asOfDate, input.settings).billedMonth;
   const seizureMonths = input.statusChanges
     .filter((change) => change.status === 'disita' && compareMonth(change.effectiveMonth, asOfMonth) <= 0)
     .map((change) => change.effectiveMonth)

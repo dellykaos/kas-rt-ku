@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { createDatabase } from './db/index.js';
+import { paymentAllocations, payments } from './db/schema.js';
 
 function makeApp() {
   const database = createDatabase(':memory:');
@@ -914,6 +915,332 @@ describe('arrears API', () => {
     expect(body.households[0].arrears_months).toBe(0);
     expect(body.households[0].total_amount_sen).toBe(0);
     expect(body.households[0].running).toBeNull();
+
+    close();
+  });
+});
+
+
+describe('summary dues API', () => {
+  const feeSen = 20_000_000;
+  type TestDatabase = ReturnType<typeof createDatabase>['db'];
+
+  function insertLedgerPayment(
+    db: TestDatabase,
+    householdId: number,
+    paidOn: string,
+    months: readonly string[],
+    reversalOf: number | null = null
+  ): number {
+    const direction = reversalOf === null ? 1 : -1;
+    const payment = db.insert(payments).values({
+      householdId,
+      paidOn,
+      monthsCount: months.length,
+      amountSen: direction * months.length * feeSen,
+      method: 'transfer',
+      accountId: 'bca',
+      entryKind: reversalOf === null ? 'normal' : 'reversal',
+      reversesPaymentId: reversalOf,
+      idempotencyKey: null,
+      recordedBy: 1,
+      createdAt: `${paidOn}T08:00:00.000Z`
+    }).returning().get();
+    months.forEach((billMonth) => {
+      db.insert(paymentAllocations).values({
+        paymentId: payment.id,
+        billMonth,
+        amountSen: direction * feeSen,
+        isOpeningArrears: false
+      }).run();
+    });
+    return payment.id;
+  }
+
+  async function getSummary(app: ReturnType<typeof createApp>, cookie: string, date: string) {
+    const response = await app.request(`/api/summary/dues?date=${date}`, { headers: { cookie } });
+    expect(response.status).toBe(200);
+    return response.json();
+  }
+
+  it('memerlukan autentikasi, menolak tanggal kalender tidak nyata, dan mempunyai state no_cycle tanpa rumah', async () => {
+    const { app, close } = makeApp();
+    const unauthorized = await app.request('/api/summary/dues?date=2026-12-04');
+    expect(unauthorized.status).toBe(401);
+    const cookie = await authedCookie(app);
+
+    for (const date of ['bukan-tanggal', '2026-02-31', '2026-13-01']) {
+      const response = await app.request(`/api/summary/dues?date=${date}`, { headers: { cookie } });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: 'Tanggal harus memakai format YYYY-MM-DD yang valid.' });
+    }
+
+    const empty = await getSummary(app, cookie, '2026-12-04');
+    expect(empty).toEqual({
+      date: '2026-12-04',
+      household_count: 0,
+      billed_month: null,
+      cycle_status: 'no_cycle',
+      billed_count: 0,
+      paid_count: 0,
+      running_count: 0,
+      running_amount_sen: 0,
+      arrears_households: 0,
+      arrears_amount_sen: 0,
+      coverage_ratio: 0,
+      top_arrears: []
+    });
+
+    close();
+  });
+
+  it('merekonsiliasi fixture handoff 4 Des, mempertahankan 5 Des, dan memindahkan sisa tagihan ke tunggakan pada 6 Des', async () => {
+    const { app, db, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const ids: number[] = [];
+    for (let number = 1; number <= 44; number += 1) {
+      const household = await createHouseholdForPayment(app, cookie, {
+        house_number: number,
+        house_letter: '',
+        head_name: `Kepala Fiktif ${number}`,
+        billing_start_month: '2026-09',
+        opening_arrears_months: 0
+      });
+      ids.push(household.id);
+    }
+
+    ids.forEach((householdId, index) => {
+      if (index < 36) {
+        insertLedgerPayment(db, householdId, '2026-09-01', ['2026-09', '2026-10', '2026-11', '2026-12']);
+      } else if (index < 39) {
+        insertLedgerPayment(db, householdId, '2026-09-01', ['2026-09', '2026-10', '2026-11']);
+      } else if (index < 41) {
+      } else {
+        insertLedgerPayment(db, householdId, '2026-09-01', ['2026-09']);
+      }
+    });
+
+    for (const date of ['2026-12-04', '2026-12-05']) {
+      const body = await getSummary(app, cookie, date);
+      expect(body).toMatchObject({
+        date,
+        household_count: 44,
+        billed_month: '2026-12',
+        cycle_status: 'open',
+        billed_count: 44,
+        paid_count: 36,
+        running_count: 8,
+        running_amount_sen: 160_000_000,
+        arrears_households: 5,
+        arrears_amount_sen: 240_000_000,
+        coverage_ratio: 36 / 44
+      });
+      expect(body.top_arrears.map((row: { label: string }) => row.label)).toEqual(['40', '41', '42']);
+      expect(body.top_arrears.map((row: { total_amount_sen: number }) => row.total_amount_sen)).toEqual([
+        60_000_000,
+        60_000_000,
+        40_000_000
+      ]);
+      expect(JSON.stringify(body)).not.toContain('Kepala Fiktif');
+      expect(JSON.stringify(body)).not.toContain('head_name');
+      expect(JSON.stringify(body)).not.toContain('wa_phone');
+    }
+
+    const passed = await getSummary(app, cookie, '2026-12-06');
+    expect(passed).toMatchObject({
+      billed_month: '2026-12',
+      cycle_status: 'due_passed',
+      billed_count: 44,
+      paid_count: 36,
+      running_count: 0,
+      running_amount_sen: 0,
+      arrears_households: 8,
+      arrears_amount_sen: 400_000_000
+    });
+
+    close();
+  });
+
+  it('memakai tanggal buka dan jatuh tempo non-default dari pengaturan', async () => {
+    const { app, db, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const update = await app.request('/api/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ billing_open_day: 20, due_day: 3 })
+    });
+    expect(update.status).toBe(200);
+    const household = await createHouseholdForPayment(app, cookie, { house_number: 7, house_letter: '' });
+    insertLedgerPayment(db, household.id, '2026-09-01', ['2026-09', '2026-10', '2026-11']);
+
+    expect((await getSummary(app, cookie, '2026-11-19'))).toMatchObject({
+      billed_month: '2026-11',
+      cycle_status: 'due_passed',
+      paid_count: 1,
+      running_count: 0
+    });
+    for (const date of ['2026-11-20', '2026-12-03']) {
+      expect((await getSummary(app, cookie, date))).toMatchObject({
+        billed_month: '2026-12',
+        cycle_status: 'open',
+        paid_count: 0,
+        running_count: 1
+      });
+    }
+    expect((await getSummary(app, cookie, '2026-12-04'))).toMatchObject({
+      billed_month: '2026-12',
+      cycle_status: 'due_passed',
+      running_count: 0,
+      arrears_households: 1
+    });
+
+    close();
+  });
+
+  it('membedakan rumah kosong, disita efektif bulan berjalan, dan mulai tagihan masa depan', async () => {
+    const { app, db, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const vacant = await createHouseholdForPayment(app, cookie, { house_number: 10, house_letter: '' });
+    const seized = await createHouseholdForPayment(app, cookie, { house_number: 11, house_letter: '' });
+    const future = await createHouseholdForPayment(app, cookie, {
+      house_number: 12,
+      house_letter: '',
+      billing_start_month: '2027-01'
+    });
+    const normal = await createHouseholdForPayment(app, cookie, { house_number: 13, house_letter: '' });
+    for (const [household, status] of [[vacant, 'kosong'], [seized, 'disita']] as const) {
+      const response = await app.request(`/api/households/${household.id}/status-changes`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ status, effective_month: status === 'disita' ? '2026-12' : '2026-09' })
+      });
+      expect(response.status).toBe(201);
+    }
+    insertLedgerPayment(db, vacant.id, '2026-09-01', ['2026-09', '2026-10', '2026-11']);
+    insertLedgerPayment(db, seized.id, '2026-09-01', ['2026-09', '2026-10', '2026-11']);
+    insertLedgerPayment(db, normal.id, '2026-09-01', ['2026-09', '2026-10', '2026-11', '2026-12']);
+
+    const body = await getSummary(app, cookie, '2026-12-04');
+    expect(body).toMatchObject({
+      household_count: 4,
+      billed_count: 2,
+      paid_count: 1,
+      running_count: 1,
+      running_amount_sen: feeSen,
+      arrears_households: 0,
+      coverage_ratio: 0.5
+    });
+    expect(future.billing_start_month).toBe('2027-01');
+
+    close();
+  });
+
+  it('memakai tanggal transaksi sehingga reversal sesudah tanggal posisi tidak mengubah snapshot lampau', async () => {
+    const { app, db, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie, { house_number: 20, house_letter: '' });
+    insertLedgerPayment(db, household.id, '2026-09-01', ['2026-09', '2026-10', '2026-11']);
+    const originalId = insertLedgerPayment(db, household.id, '2026-12-02', ['2026-12']);
+    insertLedgerPayment(db, household.id, '2026-12-04', ['2026-12'], originalId);
+
+    expect((await getSummary(app, cookie, '2026-12-03'))).toMatchObject({
+      cycle_status: 'open',
+      paid_count: 1,
+      running_count: 0,
+      arrears_households: 0
+    });
+    expect((await getSummary(app, cookie, '2026-12-04'))).toMatchObject({
+      cycle_status: 'open',
+      paid_count: 0,
+      running_count: 1,
+      running_amount_sen: feeSen
+    });
+
+    close();
+  });
+
+  it('tidak menghitung pembayaran bertanggal setelah tanggal posisi', async () => {
+    const { app, db, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie, { house_number: 21, house_letter: '' });
+    insertLedgerPayment(db, household.id, '2026-09-01', ['2026-09', '2026-10', '2026-11']);
+    insertLedgerPayment(db, household.id, '2026-12-05', ['2026-12']);
+
+    expect((await getSummary(app, cookie, '2026-12-04'))).toMatchObject({ paid_count: 0, running_count: 1 });
+    expect((await getSummary(app, cookie, '2026-12-05'))).toMatchObject({ paid_count: 1, running_count: 0 });
+
+    close();
+  });
+
+  it('menjaga siklus open saat semua lunas sebelum tempo dan due_passed sesudahnya', async () => {
+    const { app, db, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie, { house_number: 22, house_letter: '' });
+    insertLedgerPayment(db, household.id, '2026-09-01', ['2026-09', '2026-10', '2026-11', '2026-12']);
+
+    expect((await getSummary(app, cookie, '2026-12-04'))).toMatchObject({
+      cycle_status: 'open',
+      billed_count: 1,
+      paid_count: 1,
+      running_count: 0,
+      running_amount_sen: 0,
+      coverage_ratio: 1
+    });
+    expect((await getSummary(app, cookie, '2026-12-06'))).toMatchObject({
+      cycle_status: 'due_passed',
+      paid_count: 1,
+      running_count: 0,
+      arrears_households: 0,
+      coverage_ratio: 1
+    });
+
+    close();
+  });
+
+  it('mempertahankan siklus kalender saat seluruh rumah yang sudah mulai ditagih sedang disita', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const seized = await createHouseholdForPayment(app, cookie, { house_number: 31, house_letter: '' });
+    const response = await app.request(`/api/households/${seized.id}/status-changes`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ status: 'disita', effective_month: '2026-12' })
+    });
+    expect(response.status).toBe(201);
+
+    expect((await getSummary(app, cookie, '2026-12-04'))).toMatchObject({
+      household_count: 1,
+      billed_month: '2026-12',
+      cycle_status: 'open',
+      billed_count: 0,
+      coverage_ratio: 0
+    });
+    expect((await getSummary(app, cookie, '2026-12-06'))).toMatchObject({
+      billed_month: '2026-12',
+      cycle_status: 'due_passed',
+      billed_count: 0,
+      arrears_households: 0
+    });
+
+    close();
+  });
+
+  it('mengembalikan no_cycle saat seluruh rumah belum mulai ditagih', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    await createHouseholdForPayment(app, cookie, {
+      house_number: 30,
+      house_letter: '',
+      billing_start_month: '2027-01'
+    });
+
+    expect((await getSummary(app, cookie, '2026-12-04'))).toMatchObject({
+      household_count: 1,
+      billed_month: null,
+      cycle_status: 'no_cycle',
+      billed_count: 0,
+      coverage_ratio: 0
+    });
 
     close();
   });
