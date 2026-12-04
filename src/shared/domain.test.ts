@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bookMonth, formatRupiah, parseHouseholdCsv, statusAt, uniqueCode, validateHouseholdInput, validateHouseNumber } from './domain.js';
+import { allocatePayment, bookMonth, formatRupiah, parseHouseholdCsv, statusAt, uniqueCode, validateHouseholdInput, validateHouseNumber } from './domain.js';
 
 describe('bookMonth', () => {
   it('memetakan tanggal 25 bulan sebelumnya sampai 24 bulan berjalan ke bulan buku berjalan', () => {
@@ -11,6 +11,10 @@ describe('bookMonth', () => {
   it('memindahkan tanggal mulai penagihan ke bulan berikutnya', () => {
     expect(bookMonth('2026-12-25')).toBe('2027-01');
     expect(bookMonth('2026-12-31')).toBe('2027-01');
+  });
+
+  it('menolak tanggal yang tidak nyata', () => {
+    expect(() => bookMonth('2026-02-31')).toThrow('Tanggal harus memakai format YYYY-MM-DD yang valid.');
   });
 
   it('memakai tanggal tutup buku dari pengaturan', () => {
@@ -167,5 +171,141 @@ describe('household domain S0', () => {
     expect(parseHouseholdCsv(csv, ['6A']).rejected).toEqual([
       { rowNumber: 2, reason: 'Nomor rumah sudah terdaftar.' }
     ]);
+  });
+});
+
+
+describe('allocatePayment', () => {
+  const settings = { billingOpenDay: 25, bookCutoffDay: 24, monthlyFeeSen: 20_000_000 };
+  const household = { billingStartMonth: '2026-09', openingArrearsMonths: 0 };
+  const paidSeptember = [{ billMonth: '2026-09', amountSen: 20_000_000 }];
+
+  function allocate(paidOn: string, monthsCount: number, existingAllocations = paidSeptember, openingArrearsMonths = 0) {
+    return allocatePayment({
+      household: { ...household, openingArrearsMonths },
+      paidOn,
+      monthsCount,
+      existingAllocations,
+      settings
+    }).map((allocation) => allocation.billMonth);
+  }
+
+  it('mengalokasikan 1 bulan pada 1 Desember ke bulan buku Desember dan menyisakan tunggakan lama', () => {
+    expect(allocate('2026-12-01', 1)).toEqual(['2026-12']);
+  });
+
+  it('mengalokasikan 2 bulan pada 1 Desember ke Desember lalu tunggakan Oktober', () => {
+    expect(allocate('2026-12-01', 2)).toEqual(['2026-12', '2026-10']);
+  });
+
+  it('mengalokasikan 3 bulan pada 10 Desember ke Desember, Oktober, dan November', () => {
+    expect(allocate('2026-12-10', 3)).toEqual(['2026-12', '2026-10', '2026-11']);
+  });
+
+  it('mengalokasikan 1 bulan pada 26 Desember ke bulan buku Januari walau tunggakan lama masih ada', () => {
+    expect(allocate('2026-12-26', 1)).toEqual(['2027-01']);
+  });
+
+  it('mengalokasikan rumah yang lunas sampai November ke Desember, Januari, dan Februari', () => {
+    const paidThroughNovember = [
+      { billMonth: '2026-09', amountSen: 20_000_000 },
+      { billMonth: '2026-10', amountSen: 20_000_000 },
+      { billMonth: '2026-11', amountSen: 20_000_000 }
+    ];
+    expect(allocate('2026-12-01', 3, paidThroughNovember)).toEqual(['2026-12', '2027-01', '2027-02']);
+  });
+
+  it('melewati bulan yang sudah lunas sehingga tidak membuat alokasi ganda', () => {
+    const paidDecember = [
+      ...paidSeptember,
+      { billMonth: '2026-12', amountSen: 20_000_000 }
+    ];
+    expect(allocate('2026-12-01', 2, paidDecember)).toEqual(['2026-10', '2026-11']);
+  });
+
+  it('membatalkan efek bulan yang alokasinya sudah di-reversal', () => {
+    const reversedDecember = [
+      ...paidSeptember,
+      { billMonth: '2026-12', amountSen: 20_000_000 },
+      { billMonth: '2026-12', amountSen: -20_000_000 }
+    ];
+    expect(allocate('2026-12-01', 1, reversedDecember)).toEqual(['2026-12']);
+  });
+
+  it('memakai blok tunggakan lama sebagai tunggakan paling tua setelah bulan buku', () => {
+    expect(allocate('2026-12-01', 3, paidSeptember, 2)).toEqual(['2026-12', '2026-07', '2026-08']);
+  });
+
+  it('melanjutkan blok tunggakan lama ke tunggakan bulan reguler dari yang paling tua', () => {
+    expect(allocate('2026-12-01', 5, paidSeptember, 2)).toEqual(['2026-12', '2026-07', '2026-08', '2026-10', '2026-11']);
+  });
+
+  it('melewati bulan blok tunggakan lama yang sudah lunas', () => {
+    const paidOpeningMonth = [
+      ...paidSeptember,
+      { billMonth: '2026-07', amountSen: 20_000_000 }
+    ];
+    expect(allocate('2026-12-01', 3, paidOpeningMonth, 2)).toEqual(['2026-12', '2026-08', '2026-10']);
+  });
+
+  it('menandai alokasi blok tunggakan lama agar dapat ditampilkan berbeda', () => {
+    const result = allocatePayment({
+      household: { ...household, openingArrearsMonths: 2 },
+      paidOn: '2026-12-01',
+      monthsCount: 2,
+      existingAllocations: paidSeptember,
+      settings
+    });
+    expect(result).toEqual([
+      { billMonth: '2026-12', amountSen: 20_000_000, isOpeningArrears: false },
+      { billMonth: '2026-07', amountSen: 20_000_000, isOpeningArrears: true }
+    ]);
+  });
+
+  it('tidak pernah mengalokasikan bulan reguler sebelum bulan mulai iuran', () => {
+    expect(allocatePayment({
+      household: { billingStartMonth: '2027-01', openingArrearsMonths: 0 },
+      paidOn: '2026-12-01',
+      monthsCount: 2,
+      existingAllocations: [],
+      settings
+    }).map((allocation) => allocation.billMonth)).toEqual(['2027-01', '2027-02']);
+  });
+
+  it('menghitung alokasi yang ditandai tunggakan lama walau bulannya tidak lagi berada sebelum bulan mulai iuran', () => {
+    const result = allocatePayment({
+      household: { billingStartMonth: '2026-06', openingArrearsMonths: 2 },
+      paidOn: '2026-12-01',
+      monthsCount: 3,
+      existingAllocations: [
+        { billMonth: '2026-07', amountSen: 20_000_000, isOpeningArrears: true }
+      ],
+      settings
+    }).map((allocation) => allocation.billMonth);
+
+    expect(result).toEqual(['2026-12', '2026-05', '2026-06']);
+  });
+
+  it('menolak ledger yang berisi dua alokasi aktif untuk bulan yang sama', () => {
+    expect(() => allocatePayment({
+      household,
+      paidOn: '2026-12-01',
+      monthsCount: 1,
+      existingAllocations: [
+        { billMonth: '2026-12', amountSen: 20_000_000 },
+        { billMonth: '2026-12', amountSen: 20_000_000 }
+      ],
+      settings
+    })).toThrow('Alokasi ganda untuk bulan 2026-12.');
+  });
+
+  it('menolak jumlah bulan di luar 1 sampai 12', () => {
+    expect(() => allocatePayment({
+      household,
+      paidOn: '2026-12-01',
+      monthsCount: 13,
+      existingAllocations: [],
+      settings
+    })).toThrow('Jumlah bulan harus berupa integer 1 sampai 12.');
   });
 });

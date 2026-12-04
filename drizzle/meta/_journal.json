@@ -22,6 +22,13 @@
       "when": 1796317304389,
       "tag": "0002_thin_dracula",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796368393923,
+      "tag": "0003_red_talon",
+      "breakpoints": true
     }
   ]
 }

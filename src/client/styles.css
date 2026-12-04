@@ -676,3 +676,134 @@ select:focus-visible {
     align-items: end;
   }
 }
+
+
+.payment-layout {
+  display: grid;
+  gap: 20px;
+}
+
+
+.allocation-preview {
+  padding: 14px;
+  border: 1px dashed var(--line);
+  background: rgba(35, 98, 79, 0.045);
+}
+
+.allocation-preview h2 {
+  margin-bottom: 8px;
+  font-size: 1rem;
+}
+
+.preview-total {
+  margin-bottom: 10px;
+}
+
+.allocation-months {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 22px;
+}
+
+.allocation-months li::marker {
+  color: var(--accent);
+  font-weight: 800;
+}
+
+.allocation-months span {
+  font-weight: 750;
+}
+
+.allocation-months em {
+  margin-left: 8px;
+  color: var(--muted);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.78rem;
+  font-style: normal;
+}
+
+.payment-list {
+  display: grid;
+  gap: 14px;
+}
+
+.payment-card {
+  border: 1px solid var(--line);
+  padding: 14px;
+  background: #fffefa;
+}
+
+.payment-card.is-reversal {
+  border-left: 4px solid var(--danger);
+}
+
+.payment-card.is-reversed {
+  background: rgba(102, 117, 110, 0.06);
+}
+
+.payment-card > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+
+.payment-head-name {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.8rem;
+}
+
+.payment-amount-block {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+  text-align: right;
+}
+
+.payment-facts {
+  margin: 0 0 12px;
+}
+
+.allocation-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.allocation-list span {
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+  color: var(--accent-strong);
+  background: var(--paper);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.payment-pair-note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.82rem;
+}
+
+.payment-status-normal {
+  color: var(--success);
+}
+
+.payment-status-reversed,
+.payment-status-reversal {
+  color: var(--danger);
+}
+
+@media (min-width: 860px) {
+  .payment-layout {
+    grid-template-columns: minmax(310px, 0.9fr) minmax(0, 1.1fr);
+    align-items: start;
+  }
+}

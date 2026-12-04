@@ -25,9 +25,16 @@ export function bookMonth(dateInput: string | Date, settings: BillingSettings = 
 function parseLocalDate(value: string): Date {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) {
-    throw new Error('Tanggal harus memakai format YYYY-MM-DD.');
+    throw new Error('Tanggal harus memakai format YYYY-MM-DD yang valid.');
   }
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+    throw new Error('Tanggal harus memakai format YYYY-MM-DD yang valid.');
+  }
+  return date;
 }
 
 export function uniqueCode(houseNumber: number, houseLetter: string): number {
@@ -289,4 +296,109 @@ function parseCsvRows(csv: string): string[][] {
   row.push(cell);
   rows.push(row);
   return rows;
+}
+
+export type PaymentAllocationInput = {
+  billMonth: string;
+  amountSen: number;
+  isOpeningArrears?: boolean;
+};
+
+export type PaymentAllocationPlanItem = {
+  billMonth: string;
+  amountSen: number;
+  isOpeningArrears: boolean;
+};
+
+export type AllocatePaymentInput = {
+  household: {
+    billingStartMonth: string;
+    openingArrearsMonths: number;
+  };
+  paidOn: string;
+  monthsCount: number;
+  existingAllocations: readonly PaymentAllocationInput[];
+  settings: BillingSettings & { monthlyFeeSen: number };
+};
+
+export function allocatePayment(input: AllocatePaymentInput): PaymentAllocationPlanItem[] {
+  if (!Number.isInteger(input.monthsCount) || input.monthsCount < 1 || input.monthsCount > 12) {
+    throw new Error('Jumlah bulan harus berupa integer 1 sampai 12.');
+  }
+  if (!isValidMonth(input.household.billingStartMonth)) {
+    throw new Error('Bulan mulai iuran harus memakai format YYYY-MM.');
+  }
+  if (!Number.isInteger(input.household.openingArrearsMonths) || input.household.openingArrearsMonths < 0) {
+    throw new Error('Saldo awal tunggakan harus berupa jumlah bulan bulat nol atau lebih.');
+  }
+  if (!Number.isInteger(input.settings.monthlyFeeSen) || input.settings.monthlyFeeSen <= 0) {
+    throw new Error('Iuran bulanan harus berupa integer sen positif.');
+  }
+
+  const currentBookMonth = bookMonth(input.paidOn, input.settings);
+  const activeCountByMonth = new Map<string, number>();
+  let activeOpeningArrearsCount = 0;
+  for (const allocation of input.existingAllocations) {
+    const direction = allocation.amountSen === 0 ? 0 : allocation.amountSen > 0 ? 1 : -1;
+    activeCountByMonth.set(allocation.billMonth, (activeCountByMonth.get(allocation.billMonth) ?? 0) + direction);
+    const isOpeningArrears = allocation.isOpeningArrears ?? allocation.billMonth < input.household.billingStartMonth;
+    if (isOpeningArrears) {
+      activeOpeningArrearsCount += direction;
+    }
+  }
+  for (const [billMonth, activeCount] of activeCountByMonth) {
+    if (activeCount > 1) {
+      throw new Error(`Alokasi ganda untuk bulan ${billMonth}.`);
+    }
+  }
+
+  const candidates: Array<{ billMonth: string; isOpeningArrears: boolean }> = [];
+  const seen = new Set<string>();
+  const pushIfUnpaid = (billMonth: string, isOpeningArrears: boolean) => {
+    if (!seen.has(billMonth) && (activeCountByMonth.get(billMonth) ?? 0) <= 0) {
+      seen.add(billMonth);
+      candidates.push({ billMonth, isOpeningArrears });
+    }
+  };
+
+  if (compareMonth(currentBookMonth, input.household.billingStartMonth) >= 0) {
+    pushIfUnpaid(currentBookMonth, false);
+  }
+
+  if (activeOpeningArrearsCount > input.household.openingArrearsMonths) {
+    throw new Error('Alokasi tunggakan lama melebihi saldo awal tunggakan.');
+  }
+  const openingStartIndex = Math.max(0, activeOpeningArrearsCount);
+  for (let index = openingStartIndex; index < input.household.openingArrearsMonths; index += 1) {
+    const offset = input.household.openingArrearsMonths - index;
+    pushIfUnpaid(addMonths(input.household.billingStartMonth, -offset), true);
+  }
+
+  for (let month = input.household.billingStartMonth; compareMonth(month, currentBookMonth) < 0; month = addMonths(month, 1)) {
+    pushIfUnpaid(month, false);
+  }
+
+  let futureMonth = compareMonth(currentBookMonth, input.household.billingStartMonth) < 0
+    ? input.household.billingStartMonth
+    : addMonths(currentBookMonth, 1);
+  while (candidates.length < input.monthsCount) {
+    pushIfUnpaid(futureMonth, false);
+    futureMonth = addMonths(futureMonth, 1);
+  }
+
+  return candidates.slice(0, input.monthsCount).map((candidate) => ({
+    billMonth: candidate.billMonth,
+    amountSen: input.settings.monthlyFeeSen,
+    isOpeningArrears: candidate.isOpeningArrears
+  }));
+}
+
+function addMonths(month: string, delta: number): string {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const date = new Date(year, monthNumber - 1 + delta, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function compareMonth(left: string, right: string): number {
+  return left.localeCompare(right);
 }
