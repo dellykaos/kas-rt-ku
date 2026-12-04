@@ -39,6 +39,17 @@ describe('database foundation', () => {
   });
 
 
+  it('menolak baris cash_book_settings kedua di level database', () => {
+    const { db, close } = createDatabase(':memory:');
+    expect(() => db.insert(cashBookSettings).values({
+      id: 'bukan-singleton',
+      cashOpeningMonth: null,
+      confirmedAt: null,
+      confirmedBy: null
+    }).run()).toThrow();
+    close();
+  });
+
   it('menyediakan query saldo awal tunggakan untuk alokasi S1', () => {
     const { db, close } = createDatabase(':memory:');
     const household = db.insert(households).values({

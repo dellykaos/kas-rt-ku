@@ -318,6 +318,11 @@ describe('cash transaction API', () => {
     });
     expect(sameAccount.status).toBe(400);
 
+    const whitespaceSameAccount = await createTransaction(app, cookie, {
+      kind: 'transfer', accountId: 'bca ', categoryId: null, transferToAccountId: 'bca', idempotencyKey: 'whitespace-same'
+    });
+    expect(whitespaceSameAccount.status).toBe(400);
+
     const missingDestination = await createTransaction(app, cookie, {
       kind: 'transfer', categoryId: null, transferToAccountId: 'akun-tidak-ada', idempotencyKey: 'missing-destination'
     });
@@ -471,6 +476,27 @@ describe('expense category dan receipt API', () => {
     });
     expect(multiple.status).toBe(400);
 
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const jpegForm = new FormData();
+    jpegForm.set('receipt', new File([jpeg], 'nota.jpg', { type: 'image/jpeg' }));
+    const jpegUpload = await app.request(`/api/cash-transactions/${tx.id}/receipt`, {
+      method: 'POST',
+      headers: { cookie },
+      body: jpegForm
+    });
+    expect(jpegUpload.status).toBe(200);
+
+    const exactLimit = new Uint8Array(2 * 1024 * 1024);
+    exactLimit.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const exactForm = new FormData();
+    exactForm.set('receipt', new File([exactLimit], 'pas-2mb.png', { type: 'image/png' }));
+    const exactUpload = await app.request(`/api/cash-transactions/${tx.id}/receipt`, {
+      method: 'POST',
+      headers: { cookie },
+      body: exactForm
+    });
+    expect(exactUpload.status).toBe(200);
+
     const invalidForm = new FormData();
     invalidForm.set('receipt', new File([new Uint8Array([1, 2, 3])], 'nota.png', { type: 'image/png' }));
     const invalid = await app.request(`/api/cash-transactions/${tx.id}/receipt`, {
@@ -490,6 +516,37 @@ describe('expense category dan receipt API', () => {
       body: largeForm
     });
     expect(tooLarge.status).toBe(413);
+    close();
+  });
+
+  it('menolak upload receipt sebelum opening dikonfirmasi', async () => {
+    const { app, db, close, cookie } = await makeAuthedApp();
+    const row = db.insert(cashTransactions).values({
+      txDate: '2026-01-05',
+      accountId: 'bca',
+      kind: 'expense',
+      categoryId: 1,
+      description: 'Fixture langsung',
+      amountSen: 100,
+      transferToAccountId: null,
+      receiptImage: null,
+      receiptMime: null,
+      entryKind: 'normal',
+      reversesTxId: null,
+      idempotencyKey: null,
+      recordedBy: 1,
+      createdAt: new Date().toISOString()
+    }).returning().get();
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const form = new FormData();
+    form.set('receipt', new File([png], 'nota.png', { type: 'image/png' }));
+    const response = await app.request(`/api/cash-transactions/${row.id}/receipt`, {
+      method: 'POST',
+      headers: { cookie },
+      body: form
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'CASH_OPENING_REQUIRED' });
     close();
   });
 

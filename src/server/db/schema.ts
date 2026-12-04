@@ -1,4 +1,5 @@
-import { blob, integer, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
+import { sql } from 'drizzle-orm';
+import { blob, check, integer, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
@@ -39,7 +40,9 @@ export const cashBookSettings = sqliteTable('cash_book_settings', {
   cashOpeningMonth: text('cash_opening_month'),
   confirmedAt: text('confirmed_at'),
   confirmedBy: integer('confirmed_by').references(() => users.id, { onDelete: 'restrict' })
-});
+}, (table) => [
+  check('cash_book_settings_singleton_check', sql`${table.id} = 'singleton'`)
+]);
 
 export const expenseCategories = sqliteTable('expense_categories', {
   id: integer('id').primaryKey({ autoIncrement: true }),

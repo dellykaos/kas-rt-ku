@@ -325,6 +325,7 @@ export function getCashBook(db: AppDatabase, month: string, asOfDate?: string) {
 }
 
 export function updateReceipt(db: AppDatabase, row: CashTransactionRow, image: Buffer, mime: string) {
+  requireConfirmedCashOpening(db);
   db.update(cashTransactions).set({
     receiptImage: image,
     receiptMime: mime

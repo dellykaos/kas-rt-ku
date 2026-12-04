@@ -3,7 +3,8 @@ CREATE TABLE `cash_book_settings` (
 	`cash_opening_month` text,
 	`confirmed_at` text,
 	`confirmed_by` integer,
-	FOREIGN KEY (`confirmed_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE restrict
+	FOREIGN KEY (`confirmed_by`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE restrict,
+	CONSTRAINT "cash_book_settings_singleton_check" CHECK("cash_book_settings"."id" = 'singleton')
 );
 --> statement-breakpoint
 CREATE TABLE `cash_transactions` (

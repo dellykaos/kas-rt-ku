@@ -36,12 +36,14 @@ export function validateCashTransactionInput(body: Record<string, unknown>):
     return { ok: false, error: 'Akun kas wajib dipilih.' };
   }
 
+  const normalizedAccountId = accountId.trim();
   const transferToAccountId = body.transferToAccountId;
+  const normalizedTransferToAccountId = typeof transferToAccountId === 'string' ? transferToAccountId.trim() : null;
   if (kind === 'transfer') {
-    if (typeof transferToAccountId !== 'string' || transferToAccountId.trim() === '') {
+    if (!normalizedTransferToAccountId) {
       return { ok: false, error: 'Akun tujuan transfer wajib dipilih.' };
     }
-    if (transferToAccountId === accountId) {
+    if (normalizedTransferToAccountId === normalizedAccountId) {
       return { ok: false, error: 'Akun asal dan tujuan transfer harus berbeda.' };
     }
   } else if (transferToAccountId !== undefined && transferToAccountId !== null) {
@@ -83,8 +85,8 @@ export function validateCashTransactionInput(body: Record<string, unknown>):
     value: {
       txDate,
       kind,
-      accountId: accountId.trim(),
-      transferToAccountId: kind === 'transfer' ? (transferToAccountId as string).trim() : null,
+      accountId: normalizedAccountId,
+      transferToAccountId: kind === 'transfer' ? normalizedTransferToAccountId : null,
       categoryId: kind === 'expense' ? categoryId as number : null,
       description: description.trim(),
       amountSen,

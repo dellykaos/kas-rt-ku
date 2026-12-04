@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "30283729-64fb-4054-961c-475a652925c7",
+  "id": "fa4c97ae-62a5-4b02-8c73-901e0eb34313",
   "prevId": "4a84dc78-8ab5-428f-bf4d-b0c4deaec084",
   "tables": {
     "accounts": {
@@ -307,7 +307,12 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
-      "checkConstraints": {}
+      "checkConstraints": {
+        "cash_book_settings_singleton_check": {
+          "name": "cash_book_settings_singleton_check",
+          "value": "\"cash_book_settings\".\"id\" = 'singleton'"
+        }
+      }
     },
     "cash_transactions": {
       "name": "cash_transactions",

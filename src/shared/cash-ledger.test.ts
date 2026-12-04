@@ -99,6 +99,39 @@ describe('cash ledger bersama', () => {
     expect(bookMonth('2026-12-25', settings)).toBe('2027-01');
   });
 
+  it('menjadikan saldo akhir bulan pertama sebagai saldo awal bulan berikutnya', () => {
+    const base = {
+      openingMonth: '2026-01',
+      settings,
+      accounts: [{ id: 'bca', openingBalanceSen: 500_000 }],
+      payments: [{ accountId: 'bca', paidOn: '2026-01-05', amountSen: 200_000 }],
+      cashTransactions: [
+        { txDate: '2026-01-06', kind: 'expense' as const, accountId: 'bca', transferToAccountId: null, amountSen: 50_000 }
+      ]
+    };
+    const january = calculateCashLedger({ ...base, period: '2026-01' });
+    const february = calculateCashLedger({ ...base, period: '2026-02' });
+    expect(january.accounts[0].closingBalanceSen).toBe(650_000);
+    expect(february.accounts[0].openingBalanceSen).toBe(january.accounts[0].closingBalanceSen);
+    expect(february.accounts[0].closingBalanceSen).toBe(january.accounts[0].closingBalanceSen);
+  });
+
+  it('membatasi mutasi dalam periode sampai asOfDate bila diberikan', () => {
+    const result = calculateCashLedger({
+      openingMonth: '2026-01',
+      period: '2026-01',
+      settings,
+      accounts: [{ id: 'bca', openingBalanceSen: 500_000 }],
+      payments: [
+        { accountId: 'bca', paidOn: '2026-01-05', amountSen: 200_000 },
+        { accountId: 'bca', paidOn: '2026-01-06', amountSen: 300_000 }
+      ],
+      cashTransactions: [],
+      asOfDate: '2026-01-05'
+    });
+    expect(result.accounts[0]).toMatchObject({ incomeSen: 200_000, closingBalanceSen: 700_000 });
+  });
+
   it('menghitung reversal transfer signed ke dua akun tanpa mengubah total gabungan', () => {
     const result = calculateCashLedger({
       openingMonth: '2026-01',
