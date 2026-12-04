@@ -1,0 +1,109 @@
+{
+  "desktop": {
+    "innerWidth": 1440,
+    "scrollWidth": 1440,
+    "bodyScrollWidth": 1440,
+    "horizontalOverflow": 0,
+    "hasProgressText": true,
+    "hasRunningText": true,
+    "hasArrearsText": true,
+    "forbiddenCopy": []
+  },
+  "mobile": {
+    "innerWidth": 390,
+    "scrollWidth": 390,
+    "bodyScrollWidth": 390,
+    "horizontalOverflow": 0,
+    "hasProgressText": true,
+    "hasRunningText": true,
+    "hasArrearsText": true,
+    "forbiddenCopy": []
+  },
+  "narrow": {
+    "innerWidth": 320,
+    "scrollWidth": 320,
+    "bodyScrollWidth": 320,
+    "horizontalOverflow": 0,
+    "hasProgressText": true,
+    "hasRunningText": true,
+    "hasArrearsText": true,
+    "forbiddenCopy": []
+  },
+  "text200": {
+    "innerWidth": 390,
+    "scrollWidth": 390,
+    "horizontalOverflow": 0
+  },
+  "keyboard": [
+    {
+      "tag": "BUTTON",
+      "text": "Keluar",
+      "outlineWidth": "3px",
+      "outlineOffset": "3px",
+      "outlineStyle": "solid"
+    },
+    {
+      "tag": "INPUT",
+      "text": "2026-12-04",
+      "outlineWidth": "3px",
+      "outlineOffset": "3px",
+      "outlineStyle": "solid"
+    },
+    {
+      "tag": "INPUT",
+      "text": "2026-12-04",
+      "outlineWidth": "3px",
+      "outlineOffset": "3px",
+      "outlineStyle": "solid"
+    },
+    {
+      "tag": "INPUT",
+      "text": "2026-12-04",
+      "outlineWidth": "3px",
+      "outlineOffset": "3px",
+      "outlineStyle": "solid"
+    },
+    {
+      "tag": "INPUT",
+      "text": "2026-12-04",
+      "outlineWidth": "3px",
+      "outlineOffset": "3px",
+      "outlineStyle": "solid"
+    },
+    {
+      "tag": "BUTTON",
+      "text": "+ Catat pembayaran",
+      "outlineWidth": "3px",
+      "outlineOffset": "3px",
+      "outlineStyle": "solid"
+    },
+    {
+      "tag": "BUTTON",
+      "text": "Lihat daftar tagihan\n›",
+      "outlineWidth": "3px",
+      "outlineOffset": "3px",
+      "outlineStyle": "solid"
+    },
+    {
+      "tag": "BUTTON",
+      "text": "Ringkasan",
+      "outlineWidth": "3px",
+      "outlineOffset": "3px",
+      "outlineStyle": "solid"
+    },
+    {
+      "tag": "BUTTON",
+      "text": "Rumah",
+      "outlineWidth": "3px",
+      "outlineOffset": "3px",
+      "outlineStyle": "solid"
+    },
+    {
+      "tag": "BUTTON",
+      "text": "Pembayaran",
+      "outlineWidth": "3px",
+      "outlineOffset": "3px",
+      "outlineStyle": "solid"
+    }
+  ]
+}

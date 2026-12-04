@@ -96,6 +96,28 @@ export type ArrearsResponse = {
   households: ArrearsRow[];
 };
 
+export type DuesSummaryTopArrears = {
+  household_id: number;
+  label: string;
+  arrears_months: number;
+  total_amount_sen: number;
+};
+
+export type DuesSummary = {
+  date: string;
+  household_count: number;
+  billed_month: string | null;
+  cycle_status: 'open' | 'due_passed' | 'no_cycle';
+  billed_count: number;
+  paid_count: number;
+  running_count: number;
+  running_amount_sen: number;
+  arrears_households: number;
+  arrears_amount_sen: number;
+  coverage_ratio: number;
+  top_arrears: DuesSummaryTopArrears[];
+};
+
 export type Settings = {
   billing_open_day: number;
   due_day: number;
