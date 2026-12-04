@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX `household_status_changes_household_month_unique` ON `household_status_changes` (`household_id`,`effective_month`);

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type Settings } from './api';
 import { settingsPayloadFromForm, settingsToForm } from './settings-form';
 import { formatRupiah } from '../shared/domain.js';
+import HouseholdsPage from './HouseholdsPage';
 
 type AuthState = 'loading' | 'setup' | 'login' | 'authenticated';
 type PageKey = 'rumah' | 'pembayaran' | 'tunggakan' | 'pengaturan';
@@ -64,11 +65,7 @@ export default function App() {
       </header>
 
       <main className="page-canvas">
-        {page === 'rumah' && <PlaceholderPage
-          title="Rumah"
-          question="Kavling mana yang aktif ditagih?"
-          body="Daftar kavling, pemilik, nomor WA, status dihuni/kosong/disita, dan impor CSV akan hadir pada tahap data rumah."
-        />}
+        {page === 'rumah' && <HouseholdsPage />}
         {page === 'pembayaran' && <PlaceholderPage
           title="Pembayaran"
           question="Iuran bulan apa yang baru dibayar?"
