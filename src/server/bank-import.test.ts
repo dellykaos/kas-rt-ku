@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { createDatabase } from './db/index.js';
+import { bankImports, bankTxMatches, payments } from './db/schema.js';
 import { prepareBcaImport } from '../shared/bca.js';
 
 type HouseholdResponse = { id: number; label: string; unique_code: number };
@@ -46,12 +47,12 @@ async function createHousehold(app: ReturnType<typeof createApp>, cookie: string
   return response.json() as Promise<HouseholdResponse>;
 }
 
-async function fixturePayload(app: ReturnType<typeof createApp>, cookie: string) {
+async function fixturePayload(app: ReturnType<typeof createApp>, cookie: string, csv = fixture) {
   const rows = [];
   for (const [houseNumber, houseLetter] of [[1, ''], [6, ''], [6, 'A'], [10, ''], [10, 'A']] as const) {
     rows.push(await createHousehold(app, cookie, houseNumber, houseLetter));
   }
-  const prepared = await prepareBcaImport(fixture, {
+  const prepared = await prepareBcaImport(csv, {
     households: rows.map((row) => ({ id: row.id, label: row.label, uniqueCode: row.unique_code })),
     senderAliases: [],
     monthlyFeeSen: 20_000_000,
@@ -61,6 +62,15 @@ async function fixturePayload(app: ReturnType<typeof createApp>, cookie: string)
   expect(prepared.ok).toBe(true);
   if (!prepared.ok) throw new Error('fixture tidak terparse');
   return { payload: prepared.value.payload, households: rows };
+}
+
+async function updateSettings(app: ReturnType<typeof createApp>, cookie: string, values: Record<string, number>) {
+  const response = await app.request('/api/settings', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify(values)
+  });
+  expect(response.status).toBe(200);
 }
 
 async function importFixture(app: ReturnType<typeof createApp>, cookie: string) {
@@ -135,6 +145,90 @@ describe('impor mutasi BCA', () => {
     expect(await payments.json()).toHaveLength(2);
     const manual = await app.request('/api/bank-transactions/manual', { headers: { cookie } });
     expect(await manual.json()).toHaveLength(3);
+
+    close();
+  });
+
+  it('tetap menerima auto-match cadangan berita iuran ketika invariant nominal dan pengaturan masih cocok', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const csv = fixture.replace(
+      "'02/12/2026,SWITCHING CR TRF TRANSFER JOKO SUSILO,'0998,200000.00,CR",
+      "'02/12/2026,TRSF E-BANKING CR 0212/FTSCY/WS95036         200000.00IURAN 6A                  JOKO SUSILO,'0000,200000.00,CR"
+    );
+    const { payload } = await fixturePayload(app, cookie, csv);
+
+    const response = await app.request('/api/bank-imports', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify(payload)
+    });
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ auto_count: 3, manual_count: 2 });
+
+    close();
+  });
+
+  it('menolak payload auto ketika tarif berubah antara preview dan simpan tanpa meninggalkan baris parsial', async () => {
+    const { app, close, db } = makeApp();
+    const cookie = await authedCookie(app);
+    const { payload } = await fixturePayload(app, cookie);
+    await updateSettings(app, cookie, { monthly_fee_sen: 30_000_000 });
+
+    const response = await app.request('/api/bank-imports', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify(payload)
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Konteks impor kedaluwarsa. Ulangi preview CSV sebelum menyimpan.' });
+    expect(db.select().from(payments).all()).toHaveLength(0);
+    expect(db.select().from(bankTxMatches).all()).toHaveLength(0);
+    expect(db.select().from(bankImports).all()).toHaveLength(0);
+
+    close();
+  });
+
+  it('menolak payload ketika cutoff bulan buku berubah antara preview dan simpan tanpa meninggalkan baris parsial', async () => {
+    const { app, close, db } = makeApp();
+    const cookie = await authedCookie(app);
+    const { payload } = await fixturePayload(app, cookie);
+    await updateSettings(app, cookie, { book_cutoff_day: 1 });
+
+    const response = await app.request('/api/bank-imports', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify(payload)
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Konteks impor kedaluwarsa. Ulangi preview CSV sebelum menyimpan.' });
+    expect(db.select().from(payments).all()).toHaveLength(0);
+    expect(db.select().from(bankTxMatches).all()).toHaveLength(0);
+    expect(db.select().from(bankImports).all()).toHaveLength(0);
+
+    close();
+  });
+
+  it('tetap mengenali duplikat tanpa memvalidasi ulang konteks untuk baris yang sudah tersimpan', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const first = await importFixture(app, cookie);
+    expect(first.response.status).toBe(201);
+    await updateSettings(app, cookie, { monthly_fee_sen: 30_000_000, book_cutoff_day: 1 });
+
+    const second = await app.request('/api/bank-imports', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify(first.payload)
+    });
+
+    expect(second.status).toBe(200);
+    expect(await second.json()).toMatchObject({ duplicate_count: 5, auto_count: 0, manual_count: 0 });
+    const paymentsResponse = await app.request('/api/payments', { headers: { cookie } });
+    expect(await paymentsResponse.json()).toHaveLength(2);
 
     close();
   });

@@ -379,24 +379,6 @@ function classifyTransaction(
   if (roundedMonths !== null) {
     return { ...base, classification: 'manual', matchReason: 'rounded-amount' };
   }
-  if (noteHousehold) {
-    return {
-      ...base,
-      classification: 'manual',
-      matchReason: 'transfer-note',
-      householdId: noteHousehold.id,
-      householdLabel: noteHousehold.label
-    };
-  }
-  if (aliasHousehold) {
-    return {
-      ...base,
-      classification: 'manual',
-      matchReason: 'sender-alias',
-      householdId: aliasHousehold.id,
-      householdLabel: aliasHousehold.label
-    };
-  }
   return { ...base, classification: 'discarded', matchReason: 'other-credit' };
 }
 

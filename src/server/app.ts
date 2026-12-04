@@ -8,7 +8,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { join } from 'node:path';
 import type { AppDatabase } from './db/index.js';
 import { accounts, bankImports, bankTxMatches, households, householdStatusChanges, paymentAllocations, payments, senderAliases, sessions, settings, users } from './db/schema.js';
-import { allocatePayment, arrearsFor, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
+import { allocatePayment, arrearsFor, bookMonth, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
 import { normalizeSenderName } from '../shared/bca.js';
 
 const sessionCookieName = 'kasrt_session';
@@ -132,7 +132,6 @@ export function createApi(db: AppDatabase) {
     }
     return c.json(readSettings(db));
   });
-
 
   api.get('/households', (c) => {
     return c.json(listHouseholds(db));
@@ -467,6 +466,7 @@ export function createApi(db: AppDatabase) {
         let duplicateCount = 0;
         const autoRows = [];
         const manualRows = [];
+        const settingsValues = readSettings(tx);
 
         for (const row of input.value.rows) {
           const existing = tx.select({ id: bankTxMatches.id }).from(bankTxMatches)
@@ -477,10 +477,21 @@ export function createApi(db: AppDatabase) {
             continue;
           }
 
+          const expectedBookMonth = bookMonth(row.txDate, {
+            billingOpenDay: settingsValues.billing_open_day,
+            bookCutoffDay: settingsValues.book_cutoff_day
+          });
+          if (row.bookMonth !== expectedBookMonth) {
+            throw new Error('Konteks impor kedaluwarsa. Ulangi preview CSV sebelum menyimpan.');
+          }
+
           if (row.classification === 'auto') {
             const household = findHousehold(tx, String(row.householdId));
             if (!household) {
               throw new Error('Rumah untuk pencocokan otomatis tidak ditemukan.');
+            }
+            if (!validAutoImportAtCommit(household, row, settingsValues.monthly_fee_sen)) {
+              throw new Error('Konteks impor kedaluwarsa. Ulangi preview CSV sebelum menyimpan.');
             }
             const payment = createBankPayment(tx, household, {
               paidOn: row.txDate,
@@ -636,7 +647,6 @@ export function createApi(db: AppDatabase) {
   return api;
 }
 
-
 type PaymentRow = typeof payments.$inferSelect;
 type PaymentAllocationRow = typeof paymentAllocations.$inferSelect;
 type HouseholdRow = typeof households.$inferSelect;
@@ -788,7 +798,6 @@ function serializePayment(db: AppDatabase, row: PaymentRow) {
   };
 }
 
-
 type BankTxMatchRow = typeof bankTxMatches.$inferSelect;
 
 type BankImportRowInput = {
@@ -864,6 +873,12 @@ function bankImportPayloadFromBody(body: Record<string, unknown>):
     if (classification === 'auto' && (householdId === null || monthsCount === null)) {
       return { ok: false, error: 'Transaksi otomatis harus memiliki rumah dan jumlah bulan.' };
     }
+    if (classification === 'auto' && !['unique-code', 'transfer-note', 'sender-alias'].includes(matchReason)) {
+      return { ok: false, error: 'Alasan pencocokan otomatis tidak valid.' };
+    }
+    if (classification === 'manual' && !['unique-code-remainder', 'rounded-amount'].includes(matchReason)) {
+      return { ok: false, error: 'Alasan antrean manual tidak valid.' };
+    }
 
     rows.push({
       dedupeKey,
@@ -935,6 +950,30 @@ function serializeBankTxMatch(db: AppDatabase, row: BankTxMatchRow) {
   };
 }
 
+function validAutoImportAtCommit(household: HouseholdRow, row: BankImportRowInput, monthlyFeeSen: number): boolean {
+  if (row.monthsCount === null) {
+    return false;
+  }
+  if (row.matchReason === 'unique-code') {
+    const rupiah = Math.floor(row.amountSen / 100);
+    const lastThreeDigits = rupiah % 1000;
+    if (lastThreeDigits !== household.uniqueCode) {
+      return false;
+    }
+    return exactMonths(row.amountSen - lastThreeDigits * 100, monthlyFeeSen) === row.monthsCount;
+  }
+  const roundedSen = Math.floor(row.amountSen / 100_000) * 100_000;
+  return exactMonths(roundedSen, monthlyFeeSen) === row.monthsCount;
+}
+
+function exactMonths(amountSen: number, monthlyFeeSen: number): number | null {
+  if (amountSen <= 0 || monthlyFeeSen <= 0 || amountSen % monthlyFeeSen !== 0) {
+    return null;
+  }
+  const months = amountSen / monthlyFeeSen;
+  return months >= 1 && months <= 12 ? months : null;
+}
+
 function createBankPayment(
   db: AppDatabase,
   household: HouseholdRow,
@@ -969,8 +1008,6 @@ function createBankPayment(
 function localDateString(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
-
-
 
 function listHouseholds(db: AppDatabase) {
   const rows = db.select().from(households)

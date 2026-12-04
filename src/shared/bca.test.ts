@@ -174,6 +174,30 @@ describe('prepareBcaImport', () => {
     });
   });
 
+  it('tidak memakai alias pengirim untuk nominal di luar filter privasi', async () => {
+    const result = await prepareBcaImport(fixture, {
+      ...context,
+      senderAliases: [{ senderName: 'PT CONTOH SEJAHTERA', householdId: 61 }]
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const row = result.value.transactions.find((transaction) => transaction.amountSen === 500_000_000);
+    expect(row).toMatchObject({ classification: 'discarded', matchReason: 'other-credit' });
+    expect(result.value.payload.rows.some((payloadRow) => payloadRow.amount_sen === 500_000_000)).toBe(false);
+  });
+
+  it('tidak memakai berita iuran untuk nominal di luar filter privasi', async () => {
+    const csv = fixture.replace('TRF TRANSFER PT CONTOH SEJAHTERA', 'TRF TRANSFER IURAN 6A PT CONTOH SEJAHTERA');
+    const result = await prepareBcaImport(csv, context);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const row = result.value.transactions.find((transaction) => transaction.amountSen === 500_000_000);
+    expect(row).toMatchObject({ classification: 'discarded', matchReason: 'other-credit' });
+    expect(result.value.payload.rows.some((payloadRow) => payloadRow.amount_sen === 500_000_000)).toBe(false);
+  });
+
   it('memakai alias pengirim yang sudah dikonfirmasi untuk pencocokan otomatis', async () => {
     const result = await prepareBcaImport(fixture, {
       ...context,
