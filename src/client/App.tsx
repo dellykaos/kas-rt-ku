@@ -5,17 +5,19 @@ import { formatRupiah } from '../shared/domain.js';
 import HouseholdsPage from './HouseholdsPage';
 import PaymentsPage from './PaymentsPage';
 import ArrearsPage from './ArrearsPage';
+import BankImportPage from './BankImportPage';
 import SummaryPage from './SummaryPage';
 
 type AuthState = 'loading' | 'setup' | 'login' | 'authenticated';
-type PageKey = 'ringkasan' | 'rumah' | 'pembayaran' | 'tunggakan' | 'pengaturan';
+type PageKey = 'ringkasan' | 'rumah' | 'pembayaran' | 'tunggakan' | 'pengaturan' | 'impor';
 
 const pages: Array<{ key: PageKey; label: ReactNode }> = [
   { key: 'ringkasan', label: <>Ring<wbr />kasan</> },
   { key: 'rumah', label: 'Rumah' },
   { key: 'pembayaran', label: <>Pem<wbr />ba<wbr />yaran</> },
   { key: 'tunggakan', label: <>Tung<wbr />gakan</> },
-  { key: 'pengaturan', label: <>Peng<wbr />at<wbr />uran</> }
+  { key: 'pengaturan', label: <>Peng<wbr />at<wbr />uran</> },
+  { key: 'impor', label: 'Impor' }
 ];
 
 export default function App() {
@@ -78,6 +80,7 @@ export default function App() {
         )}
         {page === 'rumah' && <HouseholdsPage />}
         {page === 'pembayaran' && <PaymentsPage />}
+        {page === 'impor' && <BankImportPage />}
         {page === 'tunggakan' && <ArrearsPage />}
         {page === 'pengaturan' && <SettingsPage />}
       </main>

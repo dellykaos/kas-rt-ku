@@ -29,6 +29,13 @@
       "when": 1796368393923,
       "tag": "0003_red_talon",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796386412912,
+      "tag": "0004_redundant_surge",
+      "breakpoints": true
     }
   ]
 }

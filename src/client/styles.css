@@ -308,7 +308,7 @@ textarea:focus {
   left: 0;
   z-index: 20;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
@@ -1025,8 +1025,6 @@ select:focus-visible {
   text-transform: uppercase;
 }
 
-
-
 .summary-shell .topbar button:focus-visible,
 .summary-shell .bottom-nav button:focus-visible {
   outline-offset: 3px;
@@ -1037,7 +1035,6 @@ select:focus-visible {
     min-width: 0;
     padding-right: 0;
     padding-left: 0;
-    font-size: 0.6rem;
   }
 }
 
@@ -1451,5 +1448,108 @@ select:focus-visible {
 
   .summary-progress-figures strong {
     font-size: 1.42rem;
+  }
+}
+
+.import-layout {
+  display: grid;
+  gap: 20px;
+}
+
+.import-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.import-summary div {
+  border: 1px solid var(--line);
+  padding: 12px;
+  background: #fffefa;
+}
+
+.import-summary dt {
+  color: var(--muted);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.78rem;
+}
+
+.import-summary dd {
+  margin: 4px 0 0;
+  font-size: 1.45rem;
+  font-weight: 750;
+}
+
+.import-warning {
+  border-left: 4px solid var(--gold);
+  padding: 10px 12px;
+  background: #fff7df;
+  font-weight: 700;
+}
+
+.bank-preview-group {
+  margin-top: 18px;
+}
+
+.bank-preview-row {
+  display: grid;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+
+.bank-preview-row span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.manual-queue-panel {
+  margin-top: 20px;
+}
+
+.bank-tx-list {
+  display: grid;
+  gap: 14px;
+}
+
+.bank-tx-card {
+  border: 1px solid var(--line);
+  padding: 16px;
+  background: #fffefa;
+}
+
+.bank-tx-card header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.bank-tx-card header div {
+  display: grid;
+  gap: 4px;
+}
+
+.bank-tx-card header span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.manual-confirm-grid {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+@media (min-width: 760px) {
+  .import-layout {
+    grid-template-columns: minmax(280px, 0.8fr) minmax(0, 1.2fr);
+    align-items: start;
+  }
+
+  .manual-confirm-grid {
+    grid-template-columns: minmax(180px, 1.2fr) minmax(100px, 0.55fr) minmax(190px, 1fr);
+    align-items: end;
   }
 }

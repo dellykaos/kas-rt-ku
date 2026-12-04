@@ -7,8 +7,9 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { join } from 'node:path';
 import type { AppDatabase } from './db/index.js';
-import { accounts, households, householdStatusChanges, paymentAllocations, payments, sessions, settings, users } from './db/schema.js';
-import { allocatePayment, arrearsFor, billingCycleForDate, isValidDate, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
+import { accounts, bankImports, bankTxMatches, households, householdStatusChanges, paymentAllocations, payments, senderAliases, sessions, settings, users } from './db/schema.js';
+import { allocatePayment, arrearsFor, billingCycleForDate, bookMonth, isValidDate, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
+import { normalizeSenderName } from '../shared/bca.js';
 
 const sessionCookieName = 'kasrt_session';
 const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
@@ -131,7 +132,6 @@ export function createApi(db: AppDatabase) {
     }
     return c.json(readSettings(db));
   });
-
 
   api.get('/households', (c) => {
     return c.json(listHouseholds(db));
@@ -538,6 +538,198 @@ export function createApi(db: AppDatabase) {
     return c.json(serializePayment(db, reversal), 201);
   });
 
+  api.get('/sender-aliases', (c) => {
+    const rows = db.select().from(senderAliases).orderBy(asc(senderAliases.senderName)).all();
+    return c.json(rows.map((row) => ({
+      id: row.id,
+      sender_name: row.senderName,
+      household_id: row.householdId,
+      created_at: row.createdAt
+    })));
+  });
+
+  api.get('/bank-transactions/manual', (c) => {
+    const rows = db.select().from(bankTxMatches)
+      .where(eq(bankTxMatches.status, 'manual'))
+      .orderBy(desc(bankTxMatches.txDate), desc(bankTxMatches.id))
+      .all();
+    return c.json(rows.map((row) => serializeBankTxMatch(db, row)));
+  });
+
+  api.post('/bank-imports', async (c) => {
+    const body = await parseJson(c.req.raw);
+    const input = bankImportPayloadFromBody(body);
+    if (!input.ok) {
+      return c.json({ error: input.error }, 400);
+    }
+
+    try {
+      const now = new Date().toISOString();
+      const result = db.transaction((tx) => {
+        let autoCount = 0;
+        let manualCount = 0;
+        let duplicateCount = 0;
+        const autoRows = [];
+        const manualRows = [];
+        const settingsValues = readSettings(tx);
+
+        for (const row of input.value.rows) {
+          const existing = tx.select({ id: bankTxMatches.id }).from(bankTxMatches)
+            .where(eq(bankTxMatches.dedupeKey, row.dedupeKey))
+            .get();
+          if (existing) {
+            duplicateCount += 1;
+            continue;
+          }
+
+          const expectedBookMonth = bookMonth(row.txDate, {
+            billingOpenDay: settingsValues.billing_open_day,
+            bookCutoffDay: settingsValues.book_cutoff_day
+          });
+          if (row.bookMonth !== expectedBookMonth) {
+            throw new Error('Konteks impor kedaluwarsa. Ulangi preview CSV sebelum menyimpan.');
+          }
+
+          if (row.classification === 'auto') {
+            const household = findHousehold(tx, String(row.householdId));
+            if (!household) {
+              throw new Error('Rumah untuk pencocokan otomatis tidak ditemukan.');
+            }
+            if (!validAutoImportAtCommit(household, row, settingsValues.monthly_fee_sen)) {
+              throw new Error('Konteks impor kedaluwarsa. Ulangi preview CSV sebelum menyimpan.');
+            }
+            const payment = createBankPayment(tx, household, {
+              paidOn: row.txDate,
+              monthsCount: row.monthsCount as number,
+              amountSen: row.amountSen,
+              dedupeKey: row.dedupeKey
+            }, c.get('user').id);
+            const match = tx.insert(bankTxMatches).values({
+              dedupeKey: row.dedupeKey,
+              txDate: row.txDate,
+              amountSen: row.amountSen,
+              bookMonth: row.bookMonth,
+              status: 'auto',
+              matchReason: row.matchReason,
+              householdId: household.id,
+              monthsCount: row.monthsCount,
+              paymentId: payment.id,
+              createdAt: now,
+              resolvedAt: now
+            }).returning().get();
+            autoRows.push(serializeBankTxMatch(tx, match));
+            autoCount += 1;
+          } else {
+            if (row.householdId !== null && !findHousehold(tx, String(row.householdId))) {
+              throw new Error('Rumah kandidat pada antrean manual tidak ditemukan.');
+            }
+            const match = tx.insert(bankTxMatches).values({
+              dedupeKey: row.dedupeKey,
+              txDate: row.txDate,
+              amountSen: row.amountSen,
+              bookMonth: row.bookMonth,
+              status: 'manual',
+              matchReason: row.matchReason,
+              householdId: row.householdId,
+              monthsCount: null,
+              paymentId: null,
+              createdAt: now,
+              resolvedAt: null
+            }).returning().get();
+            manualRows.push(serializeBankTxMatch(tx, match));
+            manualCount += 1;
+          }
+        }
+
+        const importRow = tx.insert(bankImports).values({
+          autoCount,
+          manualCount,
+          duplicateCount,
+          pendingCount: input.value.pendingCount,
+          discardedCount: input.value.discardedCount,
+          importedBy: c.get('user').id,
+          createdAt: now
+        }).returning().get();
+
+        return {
+          import_id: importRow.id,
+          auto_count: autoCount,
+          manual_count: manualCount,
+          duplicate_count: duplicateCount,
+          pending_count: input.value.pendingCount,
+          discarded_count: input.value.discardedCount,
+          auto: autoRows,
+          manual: manualRows
+        };
+      });
+
+      return c.json(result, result.auto_count + result.manual_count === 0 ? 200 : 201);
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Impor mutasi tidak dapat disimpan.' }, 400);
+    }
+  });
+
+  api.post('/bank-transactions/:id/confirm', async (c) => {
+    const match = findBankTxMatch(db, c.req.param('id'));
+    if (!match) {
+      return c.json({ error: 'Transaksi bank tidak ditemukan.' }, 404);
+    }
+    if (match.status !== 'manual') {
+      return c.json({ error: 'Transaksi bank ini sudah selesai diproses.' }, 400);
+    }
+    const body = await parseJson(c.req.raw);
+    const input = bankManualConfirmFromBody(body);
+    if (!input.ok) {
+      return c.json({ error: input.error }, 400);
+    }
+    const household = findHousehold(db, String(input.value.householdId));
+    if (!household) {
+      return c.json({ error: 'Kavling tidak ditemukan.' }, 404);
+    }
+
+    try {
+      const now = new Date().toISOString();
+      const payment = db.transaction((tx) => {
+        const created = createBankPayment(tx, household, {
+          paidOn: match.txDate,
+          monthsCount: input.value.monthsCount,
+          amountSen: match.amountSen,
+          dedupeKey: match.dedupeKey
+        }, c.get('user').id);
+        tx.update(bankTxMatches).set({
+          status: 'confirmed',
+          householdId: household.id,
+          monthsCount: input.value.monthsCount,
+          paymentId: created.id,
+          resolvedAt: now
+        }).where(eq(bankTxMatches.id, match.id)).run();
+        if (input.value.senderName) {
+          tx.insert(senderAliases).values({
+            senderName: input.value.senderName,
+            householdId: household.id,
+            createdAt: now
+          }).onConflictDoNothing().run();
+        }
+        return created;
+      });
+      return c.json(serializePayment(db, payment), 201);
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Transaksi manual tidak dapat dikonfirmasi.' }, 400);
+    }
+  });
+
+  api.post('/bank-transactions/:id/not-iuran', (c) => {
+    const match = findBankTxMatch(db, c.req.param('id'));
+    if (!match) {
+      return c.json({ error: 'Transaksi bank tidak ditemukan.' }, 404);
+    }
+    if (match.status !== 'manual') {
+      return c.json({ error: 'Transaksi bank ini sudah selesai diproses.' }, 400);
+    }
+    db.delete(bankTxMatches).where(eq(bankTxMatches.id, match.id)).run();
+    return c.json({ ok: true });
+  });
+
   api.post('/households/import', async (c) => {
     const body = await parseJson(c.req.raw);
     if (typeof body.csv !== 'string' || body.csv.trim() === '') {
@@ -559,7 +751,6 @@ export function createApi(db: AppDatabase) {
 
   return api;
 }
-
 
 type PaymentRow = typeof payments.$inferSelect;
 type PaymentAllocationRow = typeof paymentAllocations.$inferSelect;
@@ -713,11 +904,216 @@ function serializePayment(db: AppDatabase, row: PaymentRow) {
   };
 }
 
+type BankTxMatchRow = typeof bankTxMatches.$inferSelect;
+
+type BankImportRowInput = {
+  dedupeKey: string;
+  txDate: string;
+  amountSen: number;
+  bookMonth: string;
+  classification: 'auto' | 'manual';
+  matchReason: string;
+  householdId: number | null;
+  monthsCount: number | null;
+};
+
+type BankImportPayloadInput = {
+  rows: BankImportRowInput[];
+  pendingCount: number;
+  discardedCount: number;
+};
+
+function bankImportPayloadFromBody(body: Record<string, unknown>):
+  { ok: true; value: BankImportPayloadInput } | { ok: false; error: string } {
+  if (!Array.isArray(body.rows)) {
+    return { ok: false, error: 'Payload impor harus berisi daftar baris.' };
+  }
+  if (body.rows.length > 5000) {
+    return { ok: false, error: 'Payload impor terlalu besar.' };
+  }
+  const pendingCount = body.pending_count;
+  const discardedCount = body.discarded_count;
+  if (!Number.isInteger(pendingCount) || (pendingCount as number) < 0 || !Number.isInteger(discardedCount) || (discardedCount as number) < 0) {
+    return { ok: false, error: 'Ringkasan pending/dibuang tidak valid.' };
+  }
+
+  const rows: BankImportRowInput[] = [];
+  for (const rawRow of body.rows) {
+    if (!rawRow || typeof rawRow !== 'object') {
+      return { ok: false, error: 'Baris impor tidak valid.' };
+    }
+    const row = rawRow as Record<string, unknown>;
+    const dedupeKey = row.dedupe_key;
+    const txDate = row.tx_date;
+    const amountSen = row.amount_sen;
+    const bookMonth = row.book_month;
+    const classification = row.classification;
+    const matchReason = row.match_reason;
+    const householdId = row.household_id;
+    const monthsCount = row.months_count;
+
+    if (typeof dedupeKey !== 'string' || !/^[a-f0-9]{64}$/.test(dedupeKey)) {
+      return { ok: false, error: 'Kunci deduplikasi transaksi tidak valid.' };
+    }
+    if (typeof txDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(txDate)) {
+      return { ok: false, error: 'Tanggal transaksi impor tidak valid.' };
+    }
+    if (typeof amountSen !== 'number' || !Number.isInteger(amountSen) || amountSen <= 0) {
+      return { ok: false, error: 'Nominal transaksi impor harus berupa integer sen positif.' };
+    }
+    if (typeof bookMonth !== 'string' || !isValidMonth(bookMonth)) {
+      return { ok: false, error: 'Bulan buku transaksi impor tidak valid.' };
+    }
+    if (classification !== 'auto' && classification !== 'manual') {
+      return { ok: false, error: 'Klasifikasi transaksi impor tidak valid.' };
+    }
+    if (typeof matchReason !== 'string' || matchReason.length > 64) {
+      return { ok: false, error: 'Alasan pencocokan transaksi tidak valid.' };
+    }
+    if (householdId !== null && (typeof householdId !== 'number' || !Number.isInteger(householdId))) {
+      return { ok: false, error: 'Rumah pada transaksi impor tidak valid.' };
+    }
+    if (monthsCount !== null && (typeof monthsCount !== 'number' || !Number.isInteger(monthsCount) || monthsCount < 1 || monthsCount > 12)) {
+      return { ok: false, error: 'Jumlah bulan pada transaksi impor tidak valid.' };
+    }
+    if (classification === 'auto' && (householdId === null || monthsCount === null)) {
+      return { ok: false, error: 'Transaksi otomatis harus memiliki rumah dan jumlah bulan.' };
+    }
+    if (classification === 'auto' && !['unique-code', 'transfer-note', 'sender-alias'].includes(matchReason)) {
+      return { ok: false, error: 'Alasan pencocokan otomatis tidak valid.' };
+    }
+    if (classification === 'manual' && !['unique-code-remainder', 'rounded-amount'].includes(matchReason)) {
+      return { ok: false, error: 'Alasan antrean manual tidak valid.' };
+    }
+
+    rows.push({
+      dedupeKey,
+      txDate,
+      amountSen,
+      bookMonth,
+      classification,
+      matchReason,
+      householdId: householdId as number | null,
+      monthsCount: monthsCount as number | null
+    });
+  }
+
+  return {
+    ok: true,
+    value: {
+      rows,
+      pendingCount: pendingCount as number,
+      discardedCount: discardedCount as number
+    }
+  };
+}
+
+function bankManualConfirmFromBody(body: Record<string, unknown>):
+  { ok: true; value: { householdId: number; monthsCount: number; senderName: string | null } } | { ok: false; error: string } {
+  const householdId = body.household_id;
+  const monthsCount = body.months_count;
+  const senderName = body.sender_name;
+  if (typeof householdId !== 'number' || !Number.isInteger(householdId)) {
+    return { ok: false, error: 'Rumah wajib dipilih.' };
+  }
+  if (typeof monthsCount !== 'number' || !Number.isInteger(monthsCount) || monthsCount < 1 || monthsCount > 12) {
+    return { ok: false, error: 'Jumlah bulan harus berupa integer 1 sampai 12.' };
+  }
+  if (senderName !== undefined && senderName !== null && (typeof senderName !== 'string' || senderName.length > 120)) {
+    return { ok: false, error: 'Nama pengirim tidak valid.' };
+  }
+  const normalizedSender = typeof senderName === 'string' && senderName.trim() !== ''
+    ? normalizeSenderName(senderName)
+    : null;
+  return { ok: true, value: { householdId, monthsCount, senderName: normalizedSender } };
+}
+
+function findBankTxMatch(db: AppDatabase, idValue: string): BankTxMatchRow | null {
+  if (!/^\d+$/.test(idValue)) {
+    return null;
+  }
+  return db.select().from(bankTxMatches).where(eq(bankTxMatches.id, Number(idValue))).get() ?? null;
+}
+
+function serializeBankTxMatch(db: AppDatabase, row: BankTxMatchRow) {
+  const household = row.householdId === null
+    ? null
+    : db.select().from(households).where(eq(households.id, row.householdId)).get();
+  return {
+    id: row.id,
+    dedupe_key: row.dedupeKey,
+    tx_date: row.txDate,
+    amount_sen: row.amountSen,
+    book_month: row.bookMonth,
+    status: row.status,
+    match_reason: row.matchReason,
+    household_id: row.householdId,
+    household_label: household?.label ?? null,
+    months_count: row.monthsCount,
+    payment_id: row.paymentId,
+    created_at: row.createdAt,
+    resolved_at: row.resolvedAt
+  };
+}
+
+function validAutoImportAtCommit(household: HouseholdRow, row: BankImportRowInput, monthlyFeeSen: number): boolean {
+  if (row.monthsCount === null) {
+    return false;
+  }
+  if (row.matchReason === 'unique-code') {
+    const rupiah = Math.floor(row.amountSen / 100);
+    const lastThreeDigits = rupiah % 1000;
+    if (lastThreeDigits !== household.uniqueCode) {
+      return false;
+    }
+    return exactMonths(row.amountSen - lastThreeDigits * 100, monthlyFeeSen) === row.monthsCount;
+  }
+  const roundedSen = Math.floor(row.amountSen / 100_000) * 100_000;
+  return exactMonths(roundedSen, monthlyFeeSen) === row.monthsCount;
+}
+
+function exactMonths(amountSen: number, monthlyFeeSen: number): number | null {
+  if (amountSen <= 0 || monthlyFeeSen <= 0 || amountSen % monthlyFeeSen !== 0) {
+    return null;
+  }
+  const months = amountSen / monthlyFeeSen;
+  return months >= 1 && months <= 12 ? months : null;
+}
+
+function createBankPayment(
+  db: AppDatabase,
+  household: HouseholdRow,
+  input: { paidOn: string; monthsCount: number; amountSen: number; dedupeKey: string },
+  userId: number
+): PaymentRow {
+  const plan = allocationPlanFor(db, household, { paidOn: input.paidOn, monthsCount: input.monthsCount });
+  const payment = db.insert(payments).values({
+    householdId: household.id,
+    paidOn: input.paidOn,
+    monthsCount: input.monthsCount,
+    amountSen: input.amountSen,
+    method: 'transfer',
+    accountId: 'bca',
+    entryKind: 'normal',
+    reversesPaymentId: null,
+    idempotencyKey: `bca:${input.dedupeKey}`,
+    recordedBy: userId,
+    createdAt: new Date().toISOString()
+  }).returning().get();
+  for (const allocation of plan) {
+    db.insert(paymentAllocations).values({
+      paymentId: payment.id,
+      billMonth: allocation.billMonth,
+      amountSen: allocation.amountSen,
+      isOpeningArrears: allocation.isOpeningArrears
+    }).run();
+  }
+  return payment;
+}
+
 function localDateString(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
-
-
 
 function listHouseholds(db: AppDatabase) {
   const rows = db.select().from(households)
