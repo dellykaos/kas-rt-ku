@@ -332,6 +332,33 @@ describe('households API', () => {
     close();
   });
 
+  it('menolak penghapusan kavling yang sudah memiliki entri pembayaran agar ledger tetap utuh', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+    const payment = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        household_id: household.id,
+        paid_on: '2026-12-01',
+        months_count: 1,
+        method: 'transfer',
+        account_id: 'bca'
+      })
+    });
+    expect(payment.status).toBe(201);
+
+    const removed = await app.request(`/api/households/${household.id}`, {
+      method: 'DELETE',
+      headers: { cookie }
+    });
+    expect(removed.status).toBe(400);
+    expect(await removed.json()).toEqual({ error: 'Kavling yang sudah memiliki pembayaran tidak dapat dihapus.' });
+
+    close();
+  });
+
   it('menyimpan riwayat status dan menghitung status per bulan untuk transisi dihuni-disita-dihuni', async () => {
     const { app, close } = makeApp();
     const cookie = await authedCookie(app);
@@ -393,6 +420,314 @@ describe('households API', () => {
 
     const listed = await app.request('/api/households', { headers: { cookie } });
     expect((await listed.json()).length).toBe(46);
+
+    close();
+  });
+});
+
+
+async function createHouseholdForPayment(app: ReturnType<typeof createApp>, cookie: string, overrides: Record<string, unknown> = {}) {
+  const response = await app.request('/api/households', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({
+      house_number: 6,
+      house_letter: 'A',
+      head_name: 'Kepala Fiktif 6A',
+      wa_phone: null,
+      billing_start_month: '2026-09',
+      opening_arrears_months: 0,
+      ...overrides
+    })
+  });
+  expect(response.status).toBe(201);
+  return response.json();
+}
+
+describe('payments API', () => {
+  it('menyediakan akun BCA dan Cash untuk form pembayaran', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+
+    const response = await app.request('/api/accounts', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([
+      { id: 'bca', name: 'Rekening BCA' },
+      { id: 'cash', name: 'Cash' }
+    ]);
+
+    close();
+  });
+
+  it('mempratinjau alokasi bulan sebelum pembayaran disimpan', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie, { opening_arrears_months: 2 });
+
+    const response = await app.request('/api/payments/preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ household_id: household.id, paid_on: '2026-12-01', months_count: 3 })
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      household_id: household.id,
+      amount_sen: 60_000_000,
+      allocations: [
+        { bill_month: '2026-12', amount_sen: 20_000_000, is_opening_arrears: false },
+        { bill_month: '2026-07', amount_sen: 20_000_000, is_opening_arrears: true },
+        { bill_month: '2026-08', amount_sen: 20_000_000, is_opening_arrears: true }
+      ]
+    });
+
+    close();
+  });
+
+  it('menyimpan pembayaran manual dengan metode, akun, pencatat, dan alokasi atomik', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+
+    const response = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        household_id: household.id,
+        paid_on: '2026-12-01',
+        months_count: 3,
+        method: 'transfer',
+        account_id: 'bca',
+        idempotency_key: 'payment-test-1'
+      })
+    });
+    expect(response.status).toBe(201);
+    const payment = await response.json();
+    expect(payment).toMatchObject({
+      household_id: household.id,
+      household_label: '6A',
+      paid_on: '2026-12-01',
+      months_count: 3,
+      amount_sen: 60_000_000,
+      method: 'transfer',
+      account_id: 'bca',
+      account_name: 'Rekening BCA',
+      entry_kind: 'normal',
+      reverses_payment_id: null,
+      reversed_by_payment_id: null,
+      recorded_by_username: 'bendahara'
+    });
+    expect(payment.allocations).toEqual([
+      { bill_month: '2026-12', amount_sen: 20_000_000, is_opening_arrears: false },
+      { bill_month: '2026-09', amount_sen: 20_000_000, is_opening_arrears: false },
+      { bill_month: '2026-10', amount_sen: 20_000_000, is_opening_arrears: false }
+    ]);
+
+    const listed = await app.request('/api/payments', { headers: { cookie } });
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toHaveLength(1);
+
+    close();
+  });
+
+  it('bersifat idempoten untuk idempotency_key yang sama', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+    const payload = {
+      household_id: household.id,
+      paid_on: '2026-12-01',
+      months_count: 1,
+      method: 'cash',
+      account_id: 'cash',
+      idempotency_key: 'payment-test-idempotent'
+    };
+
+    const first = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify(payload)
+    });
+    const second = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify(payload)
+    });
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(200);
+    expect((await first.json()).id).toBe((await second.json()).id);
+    const listed = await app.request('/api/payments', { headers: { cookie } });
+    expect(await listed.json()).toHaveLength(1);
+
+    close();
+  });
+
+  it('melewati bulan yang sudah lunas saat pembayaran berikutnya dicatat', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+    const payload = {
+      household_id: household.id,
+      paid_on: '2026-12-01',
+      months_count: 1,
+      method: 'transfer',
+      account_id: 'bca'
+    };
+
+    const first = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify(payload)
+    });
+    expect(first.status).toBe(201);
+    const second = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ ...payload, months_count: 1, paid_on: '2026-12-02' })
+    });
+    expect(second.status).toBe(201);
+    const duplicateAttempt = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ ...payload, months_count: 1, paid_on: '2026-12-03' })
+    });
+    expect(duplicateAttempt.status).toBe(201);
+    const secondBody = await second.json();
+    const created = await duplicateAttempt.json();
+    expect(secondBody.allocations[0].bill_month).toBe('2026-09');
+    expect(created.allocations[0].bill_month).toBe('2026-10');
+
+    close();
+  });
+
+  it('membuat reversal berpasangan, menghapus efek hitungan, dan mengizinkan bulan yang sama dibayar ulang', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+    const created = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        household_id: household.id,
+        paid_on: '2026-12-01',
+        months_count: 1,
+        method: 'transfer',
+        account_id: 'bca'
+      })
+    });
+    const original = await created.json();
+
+    const reversalResponse = await app.request(`/api/payments/${original.id}/reversal`, {
+      method: 'POST',
+      headers: { cookie }
+    });
+    expect(reversalResponse.status).toBe(201);
+    const reversal = await reversalResponse.json();
+    expect(reversal).toMatchObject({
+      household_id: household.id,
+      entry_kind: 'reversal',
+      reverses_payment_id: original.id,
+      amount_sen: -original.amount_sen,
+      method: original.method,
+      account_id: original.account_id,
+      reversed_by_payment_id: null
+    });
+    expect(reversal.allocations).toEqual([
+      { bill_month: '2026-12', amount_sen: -20_000_000, is_opening_arrears: false }
+    ]);
+
+    const listed = await app.request('/api/payments', { headers: { cookie } });
+    const payments = await listed.json();
+    expect(payments).toHaveLength(2);
+    expect(payments.find((payment: { id: number }) => payment.id === original.id)).toMatchObject({
+      entry_kind: 'normal',
+      reversed_by_payment_id: reversal.id
+    });
+    expect(payments.find((payment: { id: number }) => payment.id === reversal.id)).toMatchObject({
+      entry_kind: 'reversal',
+      reverses_payment_id: original.id
+    });
+
+    const repaid = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        household_id: household.id,
+        paid_on: '2026-12-01',
+        months_count: 1,
+        method: 'cash',
+        account_id: 'cash'
+      })
+    });
+    expect(repaid.status).toBe(201);
+    expect((await repaid.json()).allocations[0]).toEqual({
+      bill_month: '2026-12',
+      amount_sen: 20_000_000,
+      is_opening_arrears: false
+    });
+
+    close();
+  });
+
+  it('mempertahankan tanda tunggakan lama pada alokasi walau bulan mulai iuran rumah dikoreksi', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie, { opening_arrears_months: 2 });
+    const created = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        household_id: household.id,
+        paid_on: '2026-12-01',
+        months_count: 3,
+        method: 'transfer',
+        account_id: 'bca'
+      })
+    });
+    expect(created.status).toBe(201);
+
+    const updated = await app.request(`/api/households/${household.id}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        house_number: 6,
+        house_letter: 'A',
+        head_name: 'Kepala Fiktif 6A',
+        wa_phone: null,
+        billing_start_month: '2026-06',
+        opening_arrears_months: 2
+      })
+    });
+    expect(updated.status).toBe(200);
+
+    const listed = await app.request('/api/payments', { headers: { cookie } });
+    const payments = await listed.json();
+    expect(payments[0].allocations).toEqual([
+      { bill_month: '2026-12', amount_sen: 20_000_000, is_opening_arrears: false },
+      { bill_month: '2026-07', amount_sen: 20_000_000, is_opening_arrears: true },
+      { bill_month: '2026-08', amount_sen: 20_000_000, is_opening_arrears: true }
+    ]);
+
+    close();
+  });
+
+  it('menolak input pembayaran yang tidak valid dengan pesan jelas', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+
+    const response = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        household_id: household.id,
+        paid_on: '2026-12-01',
+        months_count: 13,
+        method: 'transfer',
+        account_id: 'bca'
+      })
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Jumlah bulan harus berupa integer 1 sampai 12.' });
 
     close();
   });

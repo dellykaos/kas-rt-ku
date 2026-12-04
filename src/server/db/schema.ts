@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { integer, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
@@ -32,6 +32,35 @@ export const households = sqliteTable('households', {
   openingArrearsMonths: integer('opening_arrears_months').notNull().default(0),
   createdAt: text('created_at').notNull()
 });
+
+
+export const payments = sqliteTable('payments', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  householdId: integer('household_id').notNull().references(() => households.id, { onDelete: 'restrict' }),
+  paidOn: text('paid_on').notNull(),
+  monthsCount: integer('months_count').notNull(),
+  amountSen: integer('amount_sen').notNull(),
+  method: text('method', { enum: ['transfer', 'cash'] }).notNull(),
+  accountId: text('account_id').notNull().references(() => accounts.id, { onDelete: 'restrict' }),
+  entryKind: text('entry_kind', { enum: ['normal', 'reversal'] }).notNull().default('normal'),
+  reversesPaymentId: integer('reverses_payment_id').references((): AnySQLiteColumn => payments.id, { onDelete: 'restrict' }),
+  idempotencyKey: text('idempotency_key'),
+  recordedBy: integer('recorded_by').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  createdAt: text('created_at').notNull()
+}, (table) => [
+  uniqueIndex('payments_idempotency_key_unique').on(table.idempotencyKey),
+  uniqueIndex('payments_reverses_payment_unique').on(table.reversesPaymentId)
+]);
+
+export const paymentAllocations = sqliteTable('payment_allocations', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  paymentId: integer('payment_id').notNull().references(() => payments.id, { onDelete: 'restrict' }),
+  billMonth: text('bill_month').notNull(),
+  amountSen: integer('amount_sen').notNull(),
+  isOpeningArrears: integer('is_opening_arrears', { mode: 'boolean' }).notNull().default(false)
+}, (table) => [
+  uniqueIndex('payment_allocations_payment_month_unique').on(table.paymentId, table.billMonth)
+]);
 
 export const householdStatusChanges = sqliteTable('household_status_changes', {
   id: integer('id').primaryKey({ autoIncrement: true }),

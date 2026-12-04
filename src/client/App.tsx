@@ -3,6 +3,7 @@ import { api, ApiError, type Settings } from './api';
 import { settingsPayloadFromForm, settingsToForm } from './settings-form';
 import { formatRupiah } from '../shared/domain.js';
 import HouseholdsPage from './HouseholdsPage';
+import PaymentsPage from './PaymentsPage';
 
 type AuthState = 'loading' | 'setup' | 'login' | 'authenticated';
 type PageKey = 'rumah' | 'pembayaran' | 'tunggakan' | 'pengaturan';
@@ -66,11 +67,7 @@ export default function App() {
 
       <main className="page-canvas">
         {page === 'rumah' && <HouseholdsPage />}
-        {page === 'pembayaran' && <PlaceholderPage
-          title="Pembayaran"
-          question="Iuran bulan apa yang baru dibayar?"
-          body="Form tandai lunas manual akan mencatat akun BCA atau Cash, mempratinjau alokasi bulan, dan menyimpan entri tanpa menghapus riwayat."
-        />}
+        {page === 'pembayaran' && <PaymentsPage />}
         {page === 'tunggakan' && <PlaceholderPage
           title="Tunggakan"
           question="Siapa yang perlu diingatkan lebih dulu?"

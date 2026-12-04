@@ -36,6 +36,44 @@ export type HouseholdImportResult = {
   rejected: Array<{ row_number: number; reason: string }>;
 };
 
+
+export type Account = {
+  id: string;
+  name: string;
+};
+
+export type PaymentAllocation = {
+  bill_month: string;
+  amount_sen: number;
+  is_opening_arrears: boolean;
+};
+
+export type PaymentPreview = {
+  household_id: number;
+  amount_sen: number;
+  allocations: PaymentAllocation[];
+};
+
+export type PaymentEntry = {
+  id: number;
+  household_id: number;
+  household_label: string;
+  head_name: string;
+  paid_on: string;
+  months_count: number;
+  amount_sen: number;
+  method: 'transfer' | 'cash';
+  account_id: string;
+  account_name: string;
+  entry_kind: 'normal' | 'reversal';
+  reverses_payment_id: number | null;
+  reversed_by_payment_id: number | null;
+  recorded_by: number;
+  recorded_by_username: string;
+  created_at: string;
+  allocations: PaymentAllocation[];
+};
+
 export type Settings = {
   billing_open_day: number;
   due_day: number;

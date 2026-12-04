@@ -1,14 +1,14 @@
 import { randomBytes, createHash } from 'node:crypto';
 import argon2 from 'argon2';
-import { asc, eq, lt } from 'drizzle-orm';
+import { asc, desc, eq, inArray, lt } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { join } from 'node:path';
 import type { AppDatabase } from './db/index.js';
-import { households, householdStatusChanges, sessions, settings, users } from './db/schema.js';
-import { isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
+import { accounts, households, householdStatusChanges, paymentAllocations, payments, sessions, settings, users } from './db/schema.js';
+import { allocatePayment, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
 
 const sessionCookieName = 'kasrt_session';
 const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
@@ -183,6 +183,12 @@ export function createApi(db: AppDatabase) {
     if (!household) {
       return c.json({ error: 'Kavling tidak ditemukan.' }, 404);
     }
+    const hasPayments = db.select({ id: payments.id }).from(payments)
+      .where(eq(payments.householdId, household.id))
+      .get();
+    if (hasPayments) {
+      return c.json({ error: 'Kavling yang sudah memiliki pembayaran tidak dapat dihapus.' }, 400);
+    }
     db.delete(households).where(eq(households.id, household.id)).run();
     return c.json({ ok: true });
   });
@@ -233,6 +239,137 @@ export function createApi(db: AppDatabase) {
     return c.json({ month, status: statusAt(changes, month) });
   });
 
+  api.get('/accounts', (c) => {
+    const rows = db.select().from(accounts).orderBy(asc(accounts.id)).all();
+    return c.json(rows.map((row) => ({ id: row.id, name: row.name })));
+  });
+
+  api.get('/payments', (c) => {
+    return c.json(listPayments(db));
+  });
+
+  api.post('/payments/preview', async (c) => {
+    const body = await parseJson(c.req.raw);
+    const input = paymentInputFromBody(body, false);
+    if (!input.ok) {
+      return c.json({ error: input.error }, 400);
+    }
+    const household = findHousehold(db, String(input.value.householdId));
+    if (!household) {
+      return c.json({ error: 'Kavling tidak ditemukan.' }, 404);
+    }
+
+    try {
+      const plan = allocationPlanFor(db, household, input.value);
+      return c.json({
+        household_id: household.id,
+        amount_sen: input.value.monthsCount * readSettings(db).monthly_fee_sen,
+        allocations: serializeAllocationPlan(plan)
+      });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Alokasi tidak dapat dihitung.' }, 400);
+    }
+  });
+
+  api.post('/payments', async (c) => {
+    const body = await parseJson(c.req.raw);
+    const input = paymentInputFromBody(body, true);
+    if (!input.ok) {
+      return c.json({ error: input.error }, 400);
+    }
+    if (input.value.idempotencyKey) {
+      const existing = db.select().from(payments).where(eq(payments.idempotencyKey, input.value.idempotencyKey)).get();
+      if (existing) {
+        return c.json(serializePayment(db, existing), 200);
+      }
+    }
+    const household = findHousehold(db, String(input.value.householdId));
+    if (!household) {
+      return c.json({ error: 'Kavling tidak ditemukan.' }, 404);
+    }
+    const account = db.select().from(accounts).where(eq(accounts.id, input.value.accountId)).get();
+    if (!account) {
+      return c.json({ error: 'Akun pembayaran tidak ditemukan.' }, 400);
+    }
+
+    try {
+      const created = db.transaction((tx) => {
+        const plan = allocationPlanFor(tx, household, input.value);
+        const settingsValues = readSettings(tx);
+        const payment = tx.insert(payments).values({
+          householdId: household.id,
+          paidOn: input.value.paidOn,
+          monthsCount: input.value.monthsCount,
+          amountSen: input.value.monthsCount * settingsValues.monthly_fee_sen,
+          method: input.value.method,
+          accountId: input.value.accountId,
+          entryKind: 'normal',
+          reversesPaymentId: null,
+          idempotencyKey: input.value.idempotencyKey,
+          recordedBy: c.get('user').id,
+          createdAt: new Date().toISOString()
+        }).returning().get();
+        for (const allocation of plan) {
+          tx.insert(paymentAllocations).values({
+            paymentId: payment.id,
+            billMonth: allocation.billMonth,
+            amountSen: allocation.amountSen,
+            isOpeningArrears: allocation.isOpeningArrears
+          }).run();
+        }
+        return payment;
+      });
+      return c.json(serializePayment(db, created), 201);
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Pembayaran tidak dapat disimpan.' }, 400);
+    }
+  });
+
+  api.post('/payments/:id/reversal', (c) => {
+    const original = findPayment(db, c.req.param('id'));
+    if (!original) {
+      return c.json({ error: 'Pembayaran tidak ditemukan.' }, 404);
+    }
+    if (original.entryKind !== 'normal') {
+      return c.json({ error: 'Entri reversal tidak dapat dibatalkan lagi.' }, 400);
+    }
+    const existing = db.select().from(payments).where(eq(payments.reversesPaymentId, original.id)).get();
+    if (existing) {
+      return c.json(serializePayment(db, existing), 200);
+    }
+
+    const originalAllocations = db.select().from(paymentAllocations)
+      .where(eq(paymentAllocations.paymentId, original.id))
+      .orderBy(asc(paymentAllocations.id))
+      .all();
+    const now = new Date();
+    const reversal = db.transaction((tx) => {
+      const payment = tx.insert(payments).values({
+        householdId: original.householdId,
+        paidOn: localDateString(now),
+        monthsCount: original.monthsCount,
+        amountSen: -original.amountSen,
+        method: original.method,
+        accountId: original.accountId,
+        entryKind: 'reversal',
+        reversesPaymentId: original.id,
+        idempotencyKey: null,
+        recordedBy: c.get('user').id,
+        createdAt: now.toISOString()
+      }).returning().get();
+      for (const allocation of originalAllocations) {
+        tx.insert(paymentAllocations).values({
+          paymentId: payment.id,
+          billMonth: allocation.billMonth,
+          amountSen: -allocation.amountSen,
+          isOpeningArrears: allocation.isOpeningArrears
+        }).run();
+      }
+      return payment;
+    });
+    return c.json(serializePayment(db, reversal), 201);
+  });
+
   api.post('/households/import', async (c) => {
     const body = await parseJson(c.req.raw);
     if (typeof body.csv !== 'string' || body.csv.trim() === '') {
@@ -256,7 +393,162 @@ export function createApi(db: AppDatabase) {
 }
 
 
+type PaymentRow = typeof payments.$inferSelect;
+type PaymentAllocationRow = typeof paymentAllocations.$inferSelect;
 type HouseholdRow = typeof households.$inferSelect;
+
+type PaymentInput = {
+  householdId: number;
+  paidOn: string;
+  monthsCount: number;
+  method: 'transfer' | 'cash';
+  accountId: string;
+  idempotencyKey: string | null;
+};
+
+function paymentInputFromBody(body: Record<string, unknown>, requireAccountFields: boolean):
+  { ok: true; value: PaymentInput } | { ok: false; error: string } {
+  const householdId = body.household_id;
+  const paidOn = body.paid_on;
+  const monthsCount = body.months_count;
+  if (typeof householdId !== 'number' || !Number.isInteger(householdId)) {
+    return { ok: false, error: 'Rumah wajib dipilih.' };
+  }
+  if (typeof paidOn !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) {
+    return { ok: false, error: 'Tanggal pembayaran harus memakai format YYYY-MM-DD.' };
+  }
+  if (typeof monthsCount !== 'number' || !Number.isInteger(monthsCount) || monthsCount < 1 || monthsCount > 12) {
+    return { ok: false, error: 'Jumlah bulan harus berupa integer 1 sampai 12.' };
+  }
+
+  let method: 'transfer' | 'cash' = 'transfer';
+  let accountId = '';
+  if (requireAccountFields) {
+    if (body.method !== 'transfer' && body.method !== 'cash') {
+      return { ok: false, error: 'Metode pembayaran harus transfer atau cash.' };
+    }
+    if (typeof body.account_id !== 'string' || body.account_id === '') {
+      return { ok: false, error: 'Akun pembayaran wajib dipilih.' };
+    }
+    method = body.method;
+    accountId = body.account_id;
+  }
+
+  const idempotencyKey = body.idempotency_key;
+  if (idempotencyKey !== undefined && (typeof idempotencyKey !== 'string' || idempotencyKey.length > 128)) {
+    return { ok: false, error: 'Idempotency key tidak valid.' };
+  }
+
+  return {
+    ok: true,
+    value: {
+      householdId,
+      paidOn,
+      monthsCount,
+      method,
+      accountId,
+      idempotencyKey: typeof idempotencyKey === 'string' && idempotencyKey !== '' ? idempotencyKey : null
+    }
+  };
+}
+
+function allocationPlanFor(db: AppDatabase, household: HouseholdRow, input: Pick<PaymentInput, 'paidOn' | 'monthsCount'>) {
+  const settingsValues = readSettings(db);
+  return allocatePayment({
+    household: {
+      billingStartMonth: household.billingStartMonth,
+      openingArrearsMonths: household.openingArrearsMonths
+    },
+    paidOn: input.paidOn,
+    monthsCount: input.monthsCount,
+    existingAllocations: allocationsForHousehold(db, household.id).map((row) => ({
+      billMonth: row.billMonth,
+      amountSen: row.amountSen,
+      isOpeningArrears: row.isOpeningArrears
+    })),
+    settings: {
+      billingOpenDay: settingsValues.billing_open_day,
+      bookCutoffDay: settingsValues.book_cutoff_day,
+      monthlyFeeSen: settingsValues.monthly_fee_sen
+    }
+  });
+}
+
+function serializeAllocationPlan(plan: ReturnType<typeof allocatePayment>) {
+  return plan.map((allocation) => ({
+    bill_month: allocation.billMonth,
+    amount_sen: allocation.amountSen,
+    is_opening_arrears: allocation.isOpeningArrears
+  }));
+}
+
+function allocationsForHousehold(db: AppDatabase, householdId: number): PaymentAllocationRow[] {
+  const paymentIds = db.select({ id: payments.id }).from(payments)
+    .where(eq(payments.householdId, householdId))
+    .all()
+    .map((row) => row.id);
+  if (paymentIds.length === 0) {
+    return [];
+  }
+  return db.select().from(paymentAllocations)
+    .where(inArray(paymentAllocations.paymentId, paymentIds))
+    .orderBy(asc(paymentAllocations.id))
+    .all();
+}
+
+function findPayment(db: AppDatabase, idValue: string): PaymentRow | null {
+  if (!/^\d+$/.test(idValue)) {
+    return null;
+  }
+  return db.select().from(payments).where(eq(payments.id, Number(idValue))).get() ?? null;
+}
+
+function listPayments(db: AppDatabase) {
+  return db.select().from(payments)
+    .orderBy(desc(payments.id))
+    .all()
+    .map((row) => serializePayment(db, row));
+}
+
+function serializePayment(db: AppDatabase, row: PaymentRow) {
+  const household = db.select().from(households).where(eq(households.id, row.householdId)).get();
+  const account = db.select().from(accounts).where(eq(accounts.id, row.accountId)).get();
+  const recorder = db.select().from(users).where(eq(users.id, row.recordedBy)).get();
+  const reversedBy = db.select({ id: payments.id }).from(payments).where(eq(payments.reversesPaymentId, row.id)).get();
+  const allocationRows = db.select().from(paymentAllocations)
+    .where(eq(paymentAllocations.paymentId, row.id))
+    .orderBy(asc(paymentAllocations.id))
+    .all();
+  return {
+    id: row.id,
+    household_id: row.householdId,
+    household_label: household?.label ?? '?',
+    head_name: household?.headName ?? '',
+    paid_on: row.paidOn,
+    months_count: row.monthsCount,
+    amount_sen: row.amountSen,
+    method: row.method,
+    account_id: row.accountId,
+    account_name: account?.name ?? row.accountId,
+    entry_kind: row.entryKind,
+    reverses_payment_id: row.reversesPaymentId,
+    reversed_by_payment_id: reversedBy?.id ?? null,
+    recorded_by: row.recordedBy,
+    recorded_by_username: recorder?.username ?? '',
+    created_at: row.createdAt,
+    allocations: allocationRows.map((allocation) => ({
+      bill_month: allocation.billMonth,
+      amount_sen: allocation.amountSen,
+      is_opening_arrears: allocation.isOpeningArrears
+    }))
+  };
+}
+
+function localDateString(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+
 
 function listHouseholds(db: AppDatabase) {
   const rows = db.select().from(households)
