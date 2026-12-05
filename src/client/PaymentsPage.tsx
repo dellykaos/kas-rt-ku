@@ -203,7 +203,7 @@ export default function PaymentsPage() {
         noteParts.push('Catatan bukti bayar gagal disimpan, tetapi WhatsApp tetap dibuka.');
       }
       if (outcome.popupBlocked) {
-        noteParts.push('Popup WhatsApp diblokir browser. Gunakan tautan Buka WA manual.');
+        noteParts.push('WhatsApp tidak terbuka di tab baru. Gunakan tautan Buka WA manual.');
         if (outcome.draft) {
           setManualReceiptUrls((current) => ({ ...current, [payment.id]: outcome.draft?.wa_url ?? '' }));
         }

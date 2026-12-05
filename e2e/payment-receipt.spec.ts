@@ -188,3 +188,47 @@ test('WA tetap terbuka dan catatan tampil saat logging bukti gagal', async ({ pa
 
   await expect(card.getByText('Catatan bukti bayar gagal disimpan, tetapi WhatsApp tetap dibuka.')).toBeVisible();
 });
+
+test('tab reservasi yang ditutup sebelum log selesai menampilkan tautan WA manual', async ({ page, context }) => {
+  await authenticate(page);
+  const household = await createHousehold(context, {
+    house_number: 35,
+    head_name: 'Kepala Fiktif 35',
+    wa_phone: '081200000035'
+  });
+  await createPayment(context, household.id);
+
+  let resolveLogRequested: () => void = () => {};
+  const logRequested = new Promise<void>((resolve) => {
+    resolveLogRequested = resolve;
+  });
+  let releaseLog: () => void = () => {};
+  const holdLog = new Promise<void>((resolve) => {
+    releaseLog = resolve;
+  });
+  const interactionEvents: string[] = [];
+  await context.route('**/api/households/*/reminders', async (route) => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as { kind?: string };
+      if (body.kind === 'bukti') {
+        resolveLogRequested();
+        await holdLog;
+      }
+    }
+    await route.continue();
+  });
+  await interceptWaMe(context, interactionEvents);
+  await openPayments(page);
+
+  const card = page.locator('.payment-card', { hasText: 'Kepala Fiktif 35' }).first();
+  const popupPromise = page.waitForEvent('popup');
+  await card.getByRole('button', { name: 'Kirim bukti' }).click();
+  const popup = await popupPromise;
+  await logRequested;
+  await popup.close();
+  releaseLog();
+
+  await expect(card.getByText('WhatsApp tidak terbuka di tab baru. Gunakan tautan Buka WA manual.')).toBeVisible();
+  await expect(card.getByRole('link', { name: 'Buka WA manual' })).toBeVisible();
+  expect(interactionEvents.filter((event) => event.startsWith('wa:https://wa.me/'))).toHaveLength(0);
+});

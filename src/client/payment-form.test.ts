@@ -144,6 +144,57 @@ describe('bukti bayar WA', () => {
     expect(events.findIndex((event) => event.startsWith('url:https://wa.me/'))).toBeGreaterThan(events.indexOf('log'));
   });
 
+  it('menganggap tab reservasi yang ditutup selama log sebagai gagal dibuka tanpa menulis URL', async () => {
+    const events: string[] = [];
+    const tab = fakeReceiptTab(events) as ReceiptTab & { closed?: boolean };
+
+    const result = await logReceiptThenOpen(paymentForReceipt(), {
+      openBlank: () => {
+        events.push('blank');
+        return tab;
+      },
+      openUrl: () => {
+        events.push('open-url-fallback');
+        return null;
+      },
+      logReceipt: async () => {
+        events.push('log');
+        tab.closed = true;
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true });
+    expect(events).toEqual(['blank', 'log']);
+    expect(events.some((event) => event.startsWith('url:https://wa.me/'))).toBe(false);
+  });
+
+  it('menangani kegagalan navigasi pada tab reservasi sebagai gagal dibuka', async () => {
+    const events: string[] = [];
+    const throwingTab: ReceiptTab = {
+      location: {
+        get href() {
+          return '';
+        },
+        set href(_next: string) {
+          events.push('navigation-failed');
+          throw new Error('tab fiktif tidak dapat dinavigasikan');
+        }
+      },
+      focus: () => events.push('focus')
+    };
+
+    const result = await logReceiptThenOpen(paymentForReceipt(), {
+      openBlank: () => throwingTab,
+      openUrl: () => null,
+      logReceipt: async () => {
+        events.push('log');
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true });
+    expect(events.indexOf('navigation-failed')).toBeGreaterThan(events.indexOf('log'));
+  });
+
   it('melaporkan popup blocked hanya setelah log dicoba', async () => {
     const events: string[] = [];
 
