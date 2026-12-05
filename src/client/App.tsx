@@ -7,14 +7,19 @@ import PaymentsPage from './PaymentsPage';
 import ArrearsPage from './ArrearsPage';
 import BankImportPage from './BankImportPage';
 import SummaryPage from './SummaryPage';
+import CashPage from './CashPage';
+import ReportGatePage from './ReportGatePage';
+import CashOpeningSettings from './CashOpeningSettings';
 
 type AuthState = 'loading' | 'setup' | 'login' | 'authenticated';
-type PageKey = 'ringkasan' | 'rumah' | 'pembayaran' | 'tunggakan' | 'pengaturan' | 'impor';
+type PageKey = 'ringkasan' | 'rumah' | 'pembayaran' | 'kas' | 'laporan' | 'tunggakan' | 'pengaturan' | 'impor';
 
 const pages: Array<{ key: PageKey; label: ReactNode }> = [
   { key: 'ringkasan', label: <>Ring<wbr />kasan</> },
   { key: 'rumah', label: 'Rumah' },
   { key: 'pembayaran', label: <>Pem<wbr />ba<wbr />yaran</> },
+  { key: 'kas', label: 'Kas' },
+  { key: 'laporan', label: <>Lapo<wbr />ran</> },
   { key: 'tunggakan', label: <>Tung<wbr />gakan</> },
   { key: 'pengaturan', label: <>Peng<wbr />at<wbr />uran</> },
   { key: 'impor', label: 'Impor' }
@@ -80,6 +85,8 @@ export default function App() {
         )}
         {page === 'rumah' && <HouseholdsPage />}
         {page === 'pembayaran' && <PaymentsPage />}
+        {page === 'kas' && <CashPage onOpenSettings={() => setPage('pengaturan')} />}
+        {page === 'laporan' && <ReportGatePage onOpenSettings={() => setPage('pengaturan')} />}
         {page === 'impor' && <BankImportPage />}
         {page === 'tunggakan' && <ArrearsPage />}
         {page === 'pengaturan' && <SettingsPage />}
@@ -215,6 +222,8 @@ function SettingsPage() {
           Iuran bulanan saat ini <strong>{formatRupiah(settings.monthly_fee_sen)}</strong>.
         </p>
       </div>
+
+      <CashOpeningSettings settings={settings} />
 
       <form className="settings-form" onSubmit={submit}>
         <fieldset>

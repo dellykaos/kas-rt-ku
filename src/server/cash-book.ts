@@ -322,7 +322,13 @@ export function listCashTransactions(db: AppDatabase, month: string) {
     .all();
 }
 
-export function serializeCashTransaction(row: CashTransactionMetaRow) {
+export function reversedTransactionId(db: AppDatabase, transactionId: number): number | null {
+  return db.select({ id: cashTransactions.id }).from(cashTransactions)
+    .where(eq(cashTransactions.reversesTxId, transactionId))
+    .get()?.id ?? null;
+}
+
+export function serializeCashTransaction(row: CashTransactionMetaRow, reversedByTxId: number | null = null) {
   return {
     id: row.id,
     txDate: row.txDate,
@@ -334,6 +340,7 @@ export function serializeCashTransaction(row: CashTransactionMetaRow) {
     transferToAccountId: row.transferToAccountId,
     entryKind: row.entryKind,
     reversesTxId: row.reversesTxId,
+    reversedByTxId,
     recordedBy: row.recordedBy,
     createdAt: row.createdAt,
     hasReceipt: Boolean(row.hasReceipt)

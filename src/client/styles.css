@@ -308,7 +308,7 @@ textarea:focus {
   left: 0;
   z-index: 20;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
@@ -1551,5 +1551,286 @@ select:focus-visible {
   .manual-confirm-grid {
     grid-template-columns: minmax(180px, 1.2fr) minmax(100px, 0.55fr) minmax(190px, 1fr);
     align-items: end;
+  }
+}
+
+.cash-opening-panel {
+  margin-bottom: 22px;
+}
+
+.panel-heading-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.panel-heading-row h2 {
+  margin-bottom: 6px;
+}
+
+.opening-readonly .payment-facts {
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.cash-period-panel {
+  margin-bottom: 16px;
+}
+
+.cash-period-controls {
+  display: grid;
+  gap: 14px;
+  align-items: end;
+}
+
+.cash-period-controls .field {
+  max-width: 240px;
+}
+
+.period-copy h2 {
+  margin-bottom: 5px;
+}
+
+.cash-balance-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.cash-balance-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  padding: 14px;
+  background: var(--surface);
+}
+
+.cash-balance-card.total {
+  grid-column: 1 / -1;
+  border-left: 4px solid var(--gold);
+}
+
+.cash-balance-card > span {
+  display: block;
+  color: var(--muted);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.78rem;
+  font-weight: 750;
+}
+
+.cash-balance-card > strong {
+  display: block;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+  font-size: clamp(1.25rem, 6vw, 1.75rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.cash-balance-card dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 0;
+}
+
+.cash-balance-card dt {
+  color: var(--muted);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.68rem;
+  font-weight: 750;
+  text-transform: uppercase;
+}
+
+.cash-balance-card dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.cash-layout {
+  display: grid;
+  gap: 20px;
+}
+
+.cash-forms {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+}
+
+.category-add-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.category-add-row .quiet-button {
+  min-height: 46px;
+  padding-right: 10px;
+  padding-left: 10px;
+}
+
+.receipt-field input[type="file"] {
+  padding: 9px;
+  background: var(--surface);
+}
+
+.receipt-preview {
+  display: grid;
+  gap: 7px;
+  margin-top: 10px;
+}
+
+.receipt-preview img {
+  display: block;
+  width: min(100%, 220px);
+  max-height: 180px;
+  border: 1px solid var(--line);
+  object-fit: cover;
+  background: var(--paper-deep);
+}
+
+.receipt-preview span {
+  color: var(--muted);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.78rem;
+}
+
+.receipt-preview.compact img {
+  width: 130px;
+  max-height: 100px;
+}
+
+.receipt-upload-failure {
+  margin-top: 16px;
+  border-left: 4px solid var(--danger);
+  padding: 12px;
+  background: rgba(156, 47, 47, 0.07);
+}
+
+.receipt-upload-failure p {
+  margin: 6px 0 10px;
+  color: var(--danger);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.88rem;
+}
+
+.cash-transaction-list {
+  display: grid;
+  gap: 14px;
+}
+
+.cash-transaction-card {
+  border: 1px solid var(--line);
+  padding: 14px;
+  background: #fffefa;
+}
+
+.cash-transaction-card.is-reversal {
+  border-left: 4px solid var(--danger);
+}
+
+.cash-transaction-card > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.cash-transaction-card > header > div:first-child {
+  min-width: 0;
+}
+
+.cash-transaction-card > header > div:first-child strong,
+.cash-transaction-card > header > div:first-child span {
+  display: block;
+}
+
+.cash-transaction-card > header > div:first-child span {
+  margin-top: 4px;
+  color: var(--muted);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.cash-amount-block {
+  display: grid;
+  flex: 0 0 auto;
+  justify-items: end;
+  gap: 6px;
+  text-align: right;
+}
+
+.cash-amount-block > strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.negative-amount {
+  color: var(--danger);
+}
+
+.transaction-notes {
+  display: grid;
+  gap: 5px;
+}
+
+.transaction-notes p,
+.transaction-notes a {
+  margin: 0;
+  color: var(--muted);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.82rem;
+}
+
+.transaction-notes a {
+  color: var(--accent);
+  font-weight: 750;
+  text-underline-offset: 3px;
+}
+
+.cash-card-actions {
+  padding: 10px 0 0;
+}
+
+@media (min-width: 700px) {
+  .cash-period-controls {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .cash-balance-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .cash-balance-card.total {
+    grid-column: auto;
+  }
+}
+
+@media (min-width: 920px) {
+  .cash-layout {
+    grid-template-columns: minmax(310px, 0.88fr) minmax(0, 1.12fr);
+    align-items: start;
+  }
+}
+
+@media (max-width: 520px) {
+  .cash-balance-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cash-transaction-card > header {
+    display: grid;
+  }
+
+  .cash-amount-block {
+    justify-items: start;
+    text-align: left;
   }
 }
