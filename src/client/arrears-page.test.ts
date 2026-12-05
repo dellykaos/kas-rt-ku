@@ -6,6 +6,7 @@ import {
   arrearsOnlyAmountSen,
   formatMonthShort,
   formatReminderDate,
+  importReminderNotice,
   logReminderThenOpen,
   reminderAgeDays,
   reminderWarningText,
@@ -86,6 +87,60 @@ function fakeTab(events: string[]): ReminderTab {
     focus: () => events.push('focus')
   };
 }
+
+describe('banner pengingat impor mutasi', () => {
+  const settings = { billing_open_day: 25, due_day: 5, book_cutoff_day: 24 };
+
+  it('menampilkan alasan belum pernah impor beserta status impor terakhir', () => {
+    const notice = importReminderNotice(null, '2026-11-04', settings);
+
+    expect(notice).toMatchObject({
+      reasons: ['missing-or-stale', 'cycle-open'],
+      lastImportText: 'Belum pernah ada impor mutasi.'
+    });
+    expect(notice?.message).toContain('belum pernah dilakukan atau sudah lebih dari 31 hari');
+    expect(notice?.message).toContain('sejak tanggal buka tagihan');
+  });
+
+  it('memakai batas lebih tua dari 31 hari, bukan tepat 31 hari', () => {
+    const exactly31Days = importReminderNotice('2026-10-24T12:00:00', '2026-11-24', settings);
+    const olderThan31Days = importReminderNotice('2026-10-23T12:00:00', '2026-11-24', settings);
+
+    expect(exactly31Days).not.toBeNull();
+    expect(exactly31Days?.reasons).not.toContain('missing-or-stale');
+    expect(olderThan31Days?.reasons).toContain('missing-or-stale');
+  });
+
+  it('memperlakukan impor sebelum billing_open_day sebagai kedaluwarsa tepat saat siklus baru dibuka', () => {
+    const beforeOpen = importReminderNotice('2026-11-24T12:00:00', '2026-11-24', settings);
+    const onOpen = importReminderNotice('2026-11-24T12:00:00', '2026-11-25', settings);
+
+    expect(beforeOpen).toBeNull();
+    expect(onOpen).toMatchObject({
+      reasons: ['cycle-open'],
+      lastImportText: 'Impor terakhir: 24 Nov 2026.'
+    });
+  });
+
+  it('meminta impor setelah due_day mulai due_day+1, bukan pada hari jatuh tempo', () => {
+    const beforeDueImport = '2026-11-26T12:00:00';
+
+    expect(importReminderNotice(beforeDueImport, '2026-12-05', settings)).toBeNull();
+    expect(importReminderNotice(beforeDueImport, '2026-12-06', settings)?.reasons).toEqual(['after-due']);
+    expect(importReminderNotice('2026-12-06T00:00:00', '2026-12-06', settings)).toBeNull();
+  });
+
+  it('menghitung awal siklus lintas bulan dan tahun dari billedMonth aktif', () => {
+    expect(importReminderNotice('2026-12-24T12:00:00', '2027-01-01', settings)?.reasons).toEqual(['cycle-open']);
+    expect(importReminderNotice('2026-12-25T00:00:00', '2027-01-01', settings)).toBeNull();
+    expect(importReminderNotice('2026-12-25T12:00:00', '2027-01-06', settings)?.reasons).toEqual(['after-due']);
+    expect(importReminderNotice('2027-01-06T00:00:00', '2027-01-06', settings)).toBeNull();
+  });
+
+  it('tidak menampilkan banner bila impor baru saja dilakukan', () => {
+    expect(importReminderNotice('2027-01-06T09:30:00', '2027-01-06', settings)).toBeNull();
+  });
+});
 
 describe('pengingat WA di halaman tunggakan', () => {
   it('memisahkan rumah menunggak dari daftar tagihan berjalan belum lunas', () => {

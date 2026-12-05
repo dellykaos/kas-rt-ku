@@ -173,3 +173,22 @@ test('peringatan kurang dari 7 hari tampil dulu dan WA tetap terbuka saat log ga
 
   await expect(row.getByText('Catatan terakhir diingatkan gagal disimpan, tetapi WhatsApp tetap dibuka.')).toBeVisible();
 });
+
+test('banner impor muncul saat belum ada impor dan hilang setelah impor baru', async ({ page, context }) => {
+  await authenticate(page);
+  await openArrearsAt(page, '2026-12-01');
+
+  const banner = page.locator('.import-reminder-banner');
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText('Pengingat impor mutasi');
+  await expect(banner).toContainText('Belum pernah ada impor mutasi');
+
+  const importResponse = await context.request.post(`${baseUrl}/api/bank-imports`, {
+    data: { rows: [], pending_count: 0, discarded_count: 0 }
+  });
+  expect(importResponse.ok(), await importResponse.text()).toBeTruthy();
+
+  await page.reload();
+  await openArrearsAt(page, '2026-12-01');
+  await expect(page.locator('.import-reminder-banner')).toHaveCount(0);
+});
