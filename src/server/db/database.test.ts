@@ -1,6 +1,14 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { accounts, households, settings, users } from './schema.js';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as schema from './schema.js';
+import { accounts, cashBookSettings, expenseCategories, households, paymentAllocations, payments, settings, users } from './schema.js';
+import { readCashOpening } from '../cash-book.js';
 import { createDatabase } from './index.js';
 import { openingArrearsMonthsFor } from './households.js';
 
@@ -31,6 +39,17 @@ describe('database foundation', () => {
     close();
   });
 
+
+  it('menolak baris cash_book_settings kedua di level database', () => {
+    const { db, close } = createDatabase(':memory:');
+    expect(() => db.insert(cashBookSettings).values({
+      id: 'bukan-singleton',
+      cashOpeningMonth: null,
+      confirmedAt: null,
+      confirmedBy: null
+    }).run()).toThrow();
+    close();
+  });
 
   it('menyediakan query saldo awal tunggakan untuk alokasi S1', () => {
     const { db, close } = createDatabase(':memory:');
@@ -77,4 +96,100 @@ describe('database foundation', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
+});
+
+describe('migrasi kas dari database M2', () => {
+  it('mempertahankan payments, alokasi, dan akun lama sambil membiarkan cash opening unconfigured', () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), 'kasrt-migration-test-'));
+    try {
+      const oldMigrations = join(tempRoot, 'old-migrations');
+      mkdirSync(join(oldMigrations, 'meta'), { recursive: true });
+      for (const file of [
+        '0000_lean_lila_cheney.sql',
+        '0001_keen_speedball.sql',
+        '0002_thin_dracula.sql',
+        '0003_red_talon.sql',
+        '0004_redundant_surge.sql'
+      ]) {
+        cpSync(join('./drizzle', file), join(oldMigrations, file));
+      }
+      const journal = JSON.parse(readFileSync('./drizzle/meta/_journal.json', 'utf8')) as { entries: unknown[] };
+      journal.entries = journal.entries.slice(0, 5);
+      writeFileSync(join(oldMigrations, 'meta', '_journal.json'), JSON.stringify(journal));
+
+      const dbPath = join(tempRoot, 'fixture.db');
+      const sqlite = new Database(dbPath);
+      sqlite.pragma('foreign_keys = ON');
+      const oldDb = drizzle(sqlite, { schema });
+      migrate(oldDb, { migrationsFolder: oldMigrations });
+
+      const now = new Date().toISOString();
+      oldDb.insert(accounts).values([
+        { id: 'bca', name: 'Rekening BCA', openingBalanceSen: 0, createdAt: now },
+        { id: 'cash', name: 'Cash', openingBalanceSen: 0, createdAt: now }
+      ]).run();
+      const user = oldDb.insert(users).values({
+        username: 'bendahara',
+        passphraseHash: 'hash-fiktif',
+        createdAt: now
+      }).returning().get();
+      const household = oldDb.insert(households).values({
+        houseNumber: 6,
+        houseLetter: 'A',
+        label: '6A',
+        uniqueCode: 61,
+        headName: 'Kepala Fiktif',
+        waPhone: null,
+        billingStartMonth: '2025-01',
+        openingArrearsMonths: 0,
+        createdAt: now
+      }).returning().get();
+      const payment = oldDb.insert(payments).values({
+        householdId: household.id,
+        paidOn: '2025-11-05',
+        monthsCount: 1,
+        amountSen: 20_000_000,
+        method: 'transfer',
+        accountId: 'bca',
+        entryKind: 'normal',
+        reversesPaymentId: null,
+        idempotencyKey: 'fixture-payment',
+        recordedBy: user.id,
+        createdAt: now
+      }).returning().get();
+      oldDb.insert(paymentAllocations).values({
+        paymentId: payment.id,
+        billMonth: '2025-11',
+        amountSen: 20_000_000,
+        isOpeningArrears: false
+      }).run();
+      sqlite.close();
+
+      const migrated = createDatabase(dbPath);
+      expect(migrated.db.select().from(payments).all()).toHaveLength(1);
+      expect(migrated.db.select().from(paymentAllocations).all()).toHaveLength(1);
+      expect(migrated.db.select().from(accounts).all()).toHaveLength(2);
+      const opening = migrated.db.select().from(cashBookSettings).all();
+      expect(opening).toHaveLength(1);
+      expect(opening[0]).toMatchObject({
+        cashOpeningMonth: null,
+        confirmedAt: null,
+        confirmedBy: null
+      });
+      expect(readCashOpening(migrated.db).status).toBe('unconfigured');
+      expect(migrated.db.select().from(expenseCategories).all().map((row) => row.name)).toContain('Koreksi saldo');
+      const backups = readdirSync(tempRoot).filter((name) => name.includes('.pre-migration-') && name.endsWith('.bak'));
+      expect(backups).toHaveLength(1);
+      const backup = new Database(join(tempRoot, backups[0]), { readonly: true });
+      expect(backup.prepare('SELECT count(*) AS count FROM payments').get()).toEqual({ count: 1 });
+      backup.close();
+      migrated.close();
+
+      const reopened = createDatabase(dbPath);
+      expect(readdirSync(tempRoot).filter((name) => name.includes('.pre-migration-') && name.endsWith('.bak'))).toHaveLength(1);
+      reopened.close();
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
 });

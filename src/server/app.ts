@@ -11,6 +11,22 @@ import { accounts, bankImports, bankTxMatches, households, householdStatusChange
 import { allocatePayment, arrearsFor, billingCycleForDate, bookMonth, isValidDate, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
 import { normalizeSenderName } from '../shared/bca.js';
 import { reminderMessage, waUrl } from '../shared/wa-reminder.js';
+import { validateCashTransactionInput } from '../shared/cash-transaction.js';
+import {
+  CashServiceError,
+  confirmCashOpening,
+  createCashTransaction,
+  createExpenseCategory,
+  findCashTransaction,
+  getCashBook,
+  listCashTransactions,
+  listExpenseCategories,
+  readCashOpening,
+  readReceiptImage,
+  reverseCashTransaction,
+  serializeCashTransaction,
+  updateReceipt
+} from './cash-book.js';
 
 const sessionCookieName = 'kasrt_session';
 const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
@@ -127,6 +143,12 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
     const validation = validateSettingsPatch(body);
     if (!validation.ok) {
       return c.json({ error: validation.error }, 400);
+    }
+
+    if (validation.values.book_cutoff_day !== undefined
+      && validation.values.book_cutoff_day !== readSettings(db).book_cutoff_day
+      && readCashOpening(db).status === 'confirmed') {
+      return c.json({ error: 'BOOK_CUTOFF_LOCKED' }, 409);
     }
 
     for (const [key, value] of Object.entries(validation.values)) {
@@ -548,7 +570,151 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
 
   api.get('/accounts', (c) => {
     const rows = db.select().from(accounts).orderBy(asc(accounts.id)).all();
-    return c.json(rows.map((row) => ({ id: row.id, name: row.name })));
+    return c.json(rows.map((row) => ({ id: row.id, name: publicAccountName(row.id) })));
+  });
+
+  api.put('/accounts/:id', async (c) => {
+    const account = db.select().from(accounts).where(eq(accounts.id, c.req.param('id'))).get();
+    if (!account) {
+      return c.json({ error: 'Akun tidak ditemukan.' }, 404);
+    }
+    const body = await parseJson(c.req.raw);
+    if ('openingBalanceSen' in body || 'opening_balance_sen' in body) {
+      return c.json({ error: 'CASH_OPENING_LOCKED' }, 409);
+    }
+    if (typeof body.name !== 'string' || body.name.trim() === '' || body.name.length > 80) {
+      return c.json({ error: 'Nama akun wajib diisi maksimal 80 karakter.' }, 400);
+    }
+    db.update(accounts).set({ name: body.name.trim() }).where(eq(accounts.id, account.id)).run();
+    return c.json({ id: account.id, name: publicAccountName(account.id) });
+  });
+
+  api.get('/cash-opening', (c) => {
+    return c.json(readCashOpening(db));
+  });
+
+  api.post('/cash-opening/confirm', async (c) => {
+    const body = await parseJson(c.req.raw);
+    try {
+      const result = confirmCashOpening(db, { month: body.month, balances: body.balances }, c.get('user').id);
+      return c.json(result, 201);
+    } catch (error) {
+      return cashServiceResponse(c, error, 'Saldo awal kas tidak dapat ditetapkan.');
+    }
+  });
+
+  api.get('/cash-book', (c) => {
+    const month = c.req.query('month') ?? '';
+    try {
+      return c.json(getCashBook(db, month, c.req.query('asOfDate')));
+    } catch (error) {
+      return cashServiceResponse(c, error, 'Buku kas tidak dapat dihitung.');
+    }
+  });
+
+  api.get('/expense-categories', (c) => {
+    return c.json(listExpenseCategories(db));
+  });
+
+  api.post('/expense-categories', async (c) => {
+    const body = await parseJson(c.req.raw);
+    try {
+      return c.json(createExpenseCategory(db, body.name), 201);
+    } catch (error) {
+      return cashServiceResponse(c, error, 'Kategori tidak dapat disimpan.');
+    }
+  });
+
+  api.get('/cash-transactions', (c) => {
+    const month = c.req.query('month') ?? '';
+    if (!isValidMonth(month)) {
+      return c.json({ error: 'Bulan buku harus memakai format YYYY-MM.' }, 400);
+    }
+    try {
+      return c.json(listCashTransactions(db, month).map((row) => serializeCashTransaction(row)));
+    } catch (error) {
+      return cashServiceResponse(c, error, 'Transaksi kas tidak dapat dibaca.');
+    }
+  });
+
+  api.post('/cash-transactions', async (c) => {
+    const body = await parseJson(c.req.raw);
+    const input = validateCashTransactionInput(body);
+    if (!input.ok) {
+      return c.json({ error: input.error }, 400);
+    }
+    try {
+      const result = createCashTransaction(db, input.value, c.get('user').id);
+      return c.json(serializeCashTransaction(result.row), result.created ? 201 : 200);
+    } catch (error) {
+      return cashServiceResponse(c, error, 'Transaksi kas tidak dapat disimpan.');
+    }
+  });
+
+  api.post('/cash-transactions/:id/reverse', (c) => {
+    try {
+      const result = reverseCashTransaction(db, c.req.param('id'), c.get('user').id);
+      return c.json(serializeCashTransaction(result.row), result.created ? 201 : 200);
+    } catch (error) {
+      return cashServiceResponse(c, error, 'Koreksi transaksi tidak dapat disimpan.');
+    }
+  });
+
+  api.post('/cash-transactions/:id/receipt', async (c) => {
+    const row = findCashTransaction(db, c.req.param('id'));
+    if (!row) {
+      return c.json({ error: 'Transaksi kas tidak ditemukan.' }, 404);
+    }
+    let multipartBody: Buffer;
+    try {
+      multipartBody = await readLimitedRequestBody(c.req.raw, maxReceiptRequestBytes);
+    } catch {
+      return c.json({ error: 'Foto nota maksimum 2 MB.' }, 413);
+    }
+
+    try {
+      const contentType = c.req.header('content-type') ?? '';
+      if (!contentType.toLowerCase().startsWith('multipart/form-data;')) {
+        return c.json({ error: 'Foto nota harus dikirim sebagai multipart/form-data.' }, 400);
+      }
+      const boundedRequest = new Request('https://receipt.local/upload', {
+        method: 'POST',
+        headers: { 'content-type': contentType },
+        body: new Uint8Array(multipartBody)
+      });
+      const form = await boundedRequest.formData();
+      const entries = [...form.entries()];
+      const file = entries.length === 1 && entries[0][0] === 'receipt' ? entries[0][1] : null;
+      if (!isUploadedFile(file)) {
+        return c.json({ error: 'Satu file foto nota wajib dilampirkan.' }, 400);
+      }
+      if (file.size > maxReceiptBytes) {
+        return c.json({ error: 'Foto nota maksimum 2 MB.' }, 413);
+      }
+      const image = Buffer.from(await file.arrayBuffer());
+      if (image.length > maxReceiptBytes) {
+        return c.json({ error: 'Foto nota maksimum 2 MB.' }, 413);
+      }
+      const mime = validatedReceiptMime(image, file.type);
+      if (!mime) {
+        return c.json({ error: 'Foto nota harus berupa JPEG atau PNG yang valid.' }, 400);
+      }
+      const updated = updateReceipt(db, row, image, mime);
+      return c.json(serializeCashTransaction(updated ?? row));
+    } catch (error) {
+      return cashServiceResponse(c, error, 'Foto nota tidak dapat disimpan.');
+    }
+  });
+
+  api.get('/cash-transactions/:id/receipt', (c) => {
+    const row = readReceiptImage(db, c.req.param('id'));
+    if (!row?.receiptImage || !row.receiptMime) {
+      return c.json({ error: 'Foto nota tidak ditemukan.' }, 404);
+    }
+    c.header('Content-Type', row.receiptMime);
+    c.header('Cache-Control', 'private, no-store');
+    c.header('X-Content-Type-Options', 'nosniff');
+    return c.body(new Uint8Array(row.receiptImage));
   });
 
   api.get('/payments', (c) => {
@@ -889,6 +1055,81 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
   });
 
   return api;
+}
+
+const maxReceiptBytes = 2 * 1024 * 1024;
+const maxReceiptRequestBytes = maxReceiptBytes + 64 * 1024;
+
+class RequestTooLargeError extends Error {}
+
+async function readLimitedRequestBody(request: Request, maxBytes: number): Promise<Buffer> {
+  const contentLength = Number(request.headers.get('content-length') ?? '0');
+  if (contentLength > maxBytes) {
+    throw new RequestTooLargeError();
+  }
+  if (!request.body) {
+    return Buffer.alloc(0);
+  }
+  const reader = request.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new RequestTooLargeError();
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
+
+type UploadedFile = {
+  size: number;
+  type: string;
+  arrayBuffer: () => Promise<ArrayBuffer>;
+};
+
+function isUploadedFile(value: unknown): value is UploadedFile {
+  return typeof value === 'object' && value !== null
+    && typeof (value as UploadedFile).size === 'number'
+    && typeof (value as UploadedFile).type === 'string'
+    && typeof (value as UploadedFile).arrayBuffer === 'function';
+}
+
+function validatedReceiptMime(image: Buffer, declaredType: string): 'image/jpeg' | 'image/png' | null {
+  const jpeg = image.length >= 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
+  const png = image.length >= 8
+    && image[0] === 0x89 && image[1] === 0x50 && image[2] === 0x4e && image[3] === 0x47
+    && image[4] === 0x0d && image[5] === 0x0a && image[6] === 0x1a && image[7] === 0x0a;
+  if (jpeg && (declaredType === 'image/jpeg' || declaredType === 'image/jpg')) {
+    return 'image/jpeg';
+  }
+  if (png && declaredType === 'image/png') {
+    return 'image/png';
+  }
+  return null;
+}
+
+function publicAccountName(accountId: string): string {
+  if (accountId === 'bca') {
+    return 'Rekening BCA';
+  }
+  if (accountId === 'cash') {
+    return 'Cash';
+  }
+  return accountId;
+}
+
+function cashServiceResponse(c: Context, error: unknown, fallback: string) {
+  if (error instanceof CashServiceError) {
+    return c.json({ error: error.message }, error.status as 400);
+  }
+  return c.json({ error: fallback }, 400);
 }
 
 type PaymentRow = typeof payments.$inferSelect;

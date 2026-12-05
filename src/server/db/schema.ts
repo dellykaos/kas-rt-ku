@@ -1,4 +1,5 @@
-import { integer, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
+import { sql } from 'drizzle-orm';
+import { blob, check, integer, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 
 export const settings = sqliteTable('settings', {
   key: text('key').primaryKey(),
@@ -33,6 +34,43 @@ export const households = sqliteTable('households', {
   createdAt: text('created_at').notNull()
 });
 
+
+export const cashBookSettings = sqliteTable('cash_book_settings', {
+  id: text('id').primaryKey(),
+  cashOpeningMonth: text('cash_opening_month'),
+  confirmedAt: text('confirmed_at'),
+  confirmedBy: integer('confirmed_by').references(() => users.id, { onDelete: 'restrict' })
+}, (table) => [
+  check('cash_book_settings_singleton_check', sql`${table.id} = 'singleton'`)
+]);
+
+export const expenseCategories = sqliteTable('expense_categories', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull()
+}, (table) => [
+  uniqueIndex('expense_categories_name_unique').on(table.name)
+]);
+
+export const cashTransactions = sqliteTable('cash_transactions', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  txDate: text('tx_date').notNull(),
+  accountId: text('account_id').notNull().references(() => accounts.id, { onDelete: 'restrict' }),
+  kind: text('kind', { enum: ['expense', 'other_income', 'transfer'] }).notNull(),
+  categoryId: integer('category_id').references(() => expenseCategories.id, { onDelete: 'restrict' }),
+  description: text('description').notNull(),
+  amountSen: integer('amount_sen').notNull(),
+  transferToAccountId: text('transfer_to_account_id').references(() => accounts.id, { onDelete: 'restrict' }),
+  receiptImage: blob('receipt_image', { mode: 'buffer' }),
+  receiptMime: text('receipt_mime'),
+  entryKind: text('entry_kind', { enum: ['normal', 'reversal'] }).notNull().default('normal'),
+  reversesTxId: integer('reverses_tx_id').references((): AnySQLiteColumn => cashTransactions.id, { onDelete: 'restrict' }),
+  idempotencyKey: text('idempotency_key'),
+  recordedBy: integer('recorded_by').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  createdAt: text('created_at').notNull()
+}, (table) => [
+  uniqueIndex('cash_transactions_idempotency_key_unique').on(table.idempotencyKey),
+  uniqueIndex('cash_transactions_reverses_tx_unique').on(table.reversesTxId)
+]);
 
 export const payments = sqliteTable('payments', {
   id: integer('id').primaryKey({ autoIncrement: true }),
