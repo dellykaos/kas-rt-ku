@@ -199,7 +199,7 @@ describe('pengingat WA di halaman tunggakan', () => {
       status: 'opened',
       logFailed: false,
       loggedAt: '2026-12-08T13:00:00.000Z',
-      popupBlocked: false
+      popupUncertain: false
     });
     expect(events[0]).toBe('confirm:Kavling 6A sudah diingatkan 2 hari lalu. Buka WhatsApp lagi?');
     expect(events.indexOf('blank')).toBeGreaterThan(0);
@@ -259,7 +259,39 @@ describe('pengingat WA di halaman tunggakan', () => {
     expect(events.indexOf(`url:${row.wa_url}`)).toBeGreaterThan(events.indexOf('log'));
   });
 
-  it('melaporkan popup blocked hanya setelah log dicoba', async () => {
+  it('menilai fallback null sebagai tidak pasti saat noopener sebenarnya membuka popup', async () => {
+    const events: string[] = [];
+    const row = reminderRow();
+
+    const result = await logReminderThenOpen(row, {
+      confirmWarning: () => true,
+      openBlank: () => {
+        events.push('blank-null');
+        return null;
+      },
+      openUrl: (url) => {
+        events.push(`fallback:${url}`);
+        events.push('popup-actually-opened');
+        return null;
+      },
+      logReminder: async () => {
+        events.push('log');
+        return '2026-12-08T13:00:00.000Z';
+      }
+    });
+
+    expect(result).toEqual({
+      status: 'uncertain',
+      logFailed: false,
+      loggedAt: '2026-12-08T13:00:00.000Z',
+      popupUncertain: true
+    });
+    expect(events.indexOf('log')).toBeGreaterThan(events.indexOf('blank-null'));
+    expect(events.indexOf(`fallback:${row.wa_url}`)).toBeGreaterThan(events.indexOf('log'));
+    expect(events.indexOf('popup-actually-opened')).toBeGreaterThan(events.indexOf(`fallback:${row.wa_url}`));
+  });
+
+  it('menilai fallback null sebagai tidak pasti saat popup benar-benar tidak terbuka', async () => {
     const events: string[] = [];
     const row = reminderRow();
 
@@ -279,9 +311,13 @@ describe('pengingat WA di halaman tunggakan', () => {
       }
     });
 
-    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true });
-    expect(events.indexOf('log')).toBeGreaterThan(events.indexOf('blank-null'));
-    expect(events.indexOf(`fallback:${row.wa_url}`)).toBeGreaterThan(events.indexOf('log'));
+    expect(result).toEqual({
+      status: 'uncertain',
+      logFailed: false,
+      loggedAt: '2026-12-08T13:00:00.000Z',
+      popupUncertain: true
+    });
+    expect(events).toEqual(['blank-null', 'log', `fallback:${row.wa_url}`]);
   });
 
   it('tidak melakukan apa pun untuk rumah tanpa WA', async () => {

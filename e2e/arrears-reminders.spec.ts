@@ -3,6 +3,10 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 const baseUrl = 'http://127.0.0.1:4177';
 const passphrase = 'passphrase-e2e-fiktif';
 
+type WindowWithOpenFeatures = Window & {
+  __openFeaturesForTest?: Array<string | undefined>;
+};
+
 async function authenticate(page: Page) {
   await page.goto('/');
   const passphraseField = page.getByRole('textbox', { name: 'Passphrase' });
@@ -172,6 +176,121 @@ test('peringatan kurang dari 7 hari tampil dulu dan WA tetap terbuka saat log ga
   await popup.close();
 
   await expect(row.getByText('Catatan terakhir diingatkan gagal disimpan, tetapi WhatsApp tetap dibuka.')).toBeVisible();
+});
+
+test('fallback noopener yang mengembalikan null saat popup terbuka memakai catatan tidak pasti', async ({ page, context }) => {
+  await page.addInitScript(() => {
+    const originalOpen = window.open.bind(window);
+    const openWindow = window as WindowWithOpenFeatures;
+    openWindow.__openFeaturesForTest = [];
+    window.open = ((url?: string | URL, target?: string, features?: string) => {
+      openWindow.__openFeaturesForTest?.push(features);
+      if (url === '') {
+        return null;
+      }
+      return originalOpen(url, target, features);
+    }) as typeof window.open;
+  });
+  await authenticate(page);
+  await createHousehold(context, {
+    house_number: 41,
+    house_letter: '',
+    head_name: 'Kepala Fiktif 41',
+    wa_phone: '081200000041',
+    billing_start_month: '2026-10'
+  });
+  const interactionEvents: string[] = [];
+  await interceptWaMe(context, interactionEvents);
+  await openArrearsAt(page, '2026-12-01');
+
+  const row = page.locator('tbody', { hasText: 'Kepala Fiktif 41' });
+  const popupPromise = page.waitForEvent('popup');
+  await row.getByRole('button', { name: 'Ingatkan' }).click();
+  const popup = await popupPromise;
+  await popup.waitForURL('https://wa.me/**');
+  const openFeatures = await page.evaluate(() => (window as WindowWithOpenFeatures).__openFeaturesForTest ?? []);
+  expect(openFeatures).toContain('noopener');
+
+  await expect(row.getByText('WhatsApp mungkin sudah terbuka di tab baru. Jika tab baru tidak muncul, gunakan tautan Buka WA manual.')).toBeVisible();
+  await expect(row.getByText(/Popup WhatsApp diblokir browser/)).toHaveCount(0);
+  await expect(row.getByRole('link', { name: 'Buka WA manual' })).toBeVisible();
+  expect(interactionEvents.filter((event) => event.startsWith('wa:https://wa.me/'))).toHaveLength(1);
+  await popup.close();
+});
+
+test('fallback null tanpa popup menyediakan tautan Buka WA yang dapat dipakai lewat keyboard', async ({ page, context }) => {
+  await page.addInitScript(() => {
+    window.open = (() => null) as typeof window.open;
+  });
+  await authenticate(page);
+  await createHousehold(context, {
+    house_number: 42,
+    house_letter: '',
+    head_name: 'Kepala Fiktif 42',
+    wa_phone: '081200000042',
+    billing_start_month: '2026-10'
+  });
+  const interactionEvents: string[] = [];
+  await context.route('**/api/households/*/reminders', async (route) => {
+    if (route.request().method() === 'POST') {
+      interactionEvents.push('log');
+    }
+    await route.continue();
+  });
+  await interceptWaMe(context, interactionEvents);
+  await openArrearsAt(page, '2026-12-01');
+
+  const row = page.locator('tbody', { hasText: 'Kepala Fiktif 42' });
+  const logResponsePromise = page.waitForResponse((response) => response.url().includes('/api/households/') && response.url().endsWith('/reminders') && response.status() === 201);
+  await row.getByRole('button', { name: 'Ingatkan' }).click();
+  await logResponsePromise;
+
+  await expect(row.getByText('WhatsApp mungkin sudah terbuka di tab baru. Jika tab baru tidak muncul, gunakan tautan Buka WA manual.')).toBeVisible();
+  await expect(row.getByText(/Popup WhatsApp diblokir browser/)).toHaveCount(0);
+  expect(interactionEvents.indexOf('log')).toBeGreaterThan(-1);
+  expect(interactionEvents.filter((event) => event.startsWith('wa:https://wa.me/'))).toHaveLength(0);
+
+  const manualLink = row.getByRole('link', { name: 'Buka WA manual' });
+  await expect(manualLink).toBeVisible();
+  await expect(manualLink).toHaveAttribute('href', /https:\/\/wa\.me\/6281200000042\?text=/);
+  await expect(manualLink).toHaveAttribute('rel', 'noopener noreferrer');
+  await manualLink.focus();
+  await expect(manualLink).toBeFocused();
+  const manualPopupPromise = page.waitForEvent('popup');
+  await page.keyboard.press('Enter');
+  const manualPopup = await manualPopupPromise;
+  await manualPopup.waitForURL('https://wa.me/**');
+  expect(interactionEvents.filter((event) => event.startsWith('wa:https://wa.me/'))).toHaveLength(1);
+  await manualPopup.close();
+});
+
+test('fallback null dengan log gagal tidak mengklaim WhatsApp pasti terbuka', async ({ page, context }) => {
+  await page.addInitScript(() => {
+    window.open = (() => null) as typeof window.open;
+  });
+  await authenticate(page);
+  await createHousehold(context, {
+    house_number: 43,
+    house_letter: '',
+    head_name: 'Kepala Fiktif 43',
+    wa_phone: '081200000043',
+    billing_start_month: '2026-10'
+  });
+  await context.route('**/api/households/*/reminders', async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Kegagalan log fiktif' })
+    });
+  });
+  await openArrearsAt(page, '2026-12-01');
+
+  const row = page.locator('tbody', { hasText: 'Kepala Fiktif 43' });
+  await row.getByRole('button', { name: 'Ingatkan' }).click();
+
+  await expect(row.getByText('Catatan terakhir diingatkan gagal disimpan. WhatsApp mungkin sudah terbuka di tab baru. Jika tab baru tidak muncul, gunakan tautan Buka WA manual.')).toBeVisible();
+  await expect(row.getByText(/tetapi WhatsApp tetap dibuka/)).toHaveCount(0);
+  await expect(row.getByRole('link', { name: 'Buka WA manual' })).toBeVisible();
 });
 
 test('banner impor muncul saat belum ada impor dan hilang setelah impor baru', async ({ page, context }) => {
