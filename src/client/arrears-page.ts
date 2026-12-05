@@ -1,4 +1,5 @@
 import type { ReminderRow } from './api';
+import { billingCycleForDate } from '../shared/domain.js';
 
 type ArrearsLabelEntry = {
   month: string;
@@ -73,6 +74,96 @@ export function reminderWarningText(row: ReminderRow, now = new Date()): string 
     return null;
   }
   return `Sudah diingatkan ${reminderAgeDays(row.last_reminded_at, now)} hari lalu`;
+}
+
+export type ImportReminderReason = 'missing-or-stale' | 'cycle-open' | 'after-due';
+
+export type ImportReminderNotice = {
+  reasons: ImportReminderReason[];
+  message: string;
+  lastImportText: string;
+};
+
+export type ImportReminderSettings = {
+  billing_open_day: number;
+  due_day: number;
+  book_cutoff_day: number;
+};
+
+const importReminderReasonMessages: Record<ImportReminderReason, string> = {
+  'missing-or-stale': 'Impor mutasi belum pernah dilakukan atau sudah lebih dari 31 hari.',
+  'cycle-open': 'Siklus iuran berjalan belum memiliki impor sejak tanggal buka tagihan.',
+  'after-due': 'Jatuh tempo sudah lewat dan belum ada impor setelah tanggal jatuh tempo.'
+};
+
+function parseLocalDateInput(value: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    throw new Error('Tanggal harus memakai format YYYY-MM-DD yang valid.');
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+    throw new Error('Tanggal harus memakai format YYYY-MM-DD yang valid.');
+  }
+  return date;
+}
+
+function startOfLocalDay(date: Date): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+function calendarAgeInDays(later: Date, earlier: Date): number {
+  const laterUtc = Date.UTC(later.getFullYear(), later.getMonth(), later.getDate());
+  const earlierUtc = Date.UTC(earlier.getFullYear(), earlier.getMonth(), earlier.getDate());
+  return Math.floor((laterUtc - earlierUtc) / (24 * 60 * 60 * 1000));
+}
+
+export function importReminderNotice(
+  lastImportAt: string | null,
+  today: string,
+  settings: ImportReminderSettings
+): ImportReminderNotice | null {
+  const todayDate = parseLocalDateInput(today);
+  const todayStart = startOfLocalDay(todayDate);
+  const importedAt = lastImportAt === null ? null : new Date(lastImportAt);
+  const hasImport = importedAt !== null && !Number.isNaN(importedAt.getTime());
+  const cycle = billingCycleForDate(today, {
+    billingOpenDay: settings.billing_open_day,
+    bookCutoffDay: settings.book_cutoff_day,
+    dueDay: settings.due_day
+  });
+
+  const reasons: ImportReminderReason[] = [];
+  if (!hasImport || calendarAgeInDays(todayDate, importedAt) > 31) {
+    reasons.push('missing-or-stale');
+  }
+
+  const [billedYear, billedMonthNumber] = cycle.billedMonth.split('-').map(Number);
+  const cycleOpenDate = new Date(billedYear, billedMonthNumber - 2, settings.billing_open_day);
+  const cycleOpenStart = startOfLocalDay(cycleOpenDate);
+  if (todayStart >= cycleOpenStart && (!hasImport || importedAt.getTime() < cycleOpenStart)) {
+    reasons.push('cycle-open');
+  }
+
+  const dueDate = parseLocalDateInput(cycle.dueDate);
+  const afterDueStart = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate() + 1).getTime();
+  if (todayStart >= afterDueStart && (!hasImport || importedAt.getTime() < afterDueStart)) {
+    reasons.push('after-due');
+  }
+
+  if (reasons.length === 0) {
+    return null;
+  }
+  return {
+    reasons,
+    message: reasons.map((reason) => importReminderReasonMessages[reason]).join(' '),
+    lastImportText: hasImport
+      ? `Impor terakhir: ${formatReminderDate(lastImportAt ?? '')}.`
+      : 'Belum pernah ada impor mutasi.'
+  };
 }
 
 export type ReminderTab = {

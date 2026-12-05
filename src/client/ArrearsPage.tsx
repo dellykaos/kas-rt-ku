@@ -5,6 +5,7 @@ import {
   arrearsOnlyAmountSen,
   formatMonthShort,
   formatReminderDate,
+  importReminderNotice,
   logReminderThenOpen,
   reminderWarningText,
   splitReminderRows
@@ -94,6 +95,7 @@ export default function ArrearsPage() {
   }
 
   const rows = result?.households ?? [];
+  const importNotice = result ? importReminderNotice(result.last_bank_import_at, todayString(), result) : null;
   const sections = splitReminderRows(rows);
   const totalActiveSen = sections.withArrears.reduce((total, row) => total + arrearsOnlyAmountSen(row), 0);
 
@@ -104,6 +106,14 @@ export default function ArrearsPage() {
         <h1 id="tunggakan-title">Siapa yang perlu diingatkan lebih dulu?</h1>
         <p>Daftar diurutkan dari nominal tunggakan aktif terbesar. Tagihan yang sudah dibuka tetapi belum jatuh tempo dipisahkan sebagai tagihan berjalan, dan rumah tanpa tunggakan tampil di bagian tersendiri.</p>
       </div>
+
+      {importNotice && (
+        <div className="import-reminder-banner" role="status">
+          <strong>Pengingat impor mutasi</strong>
+          <span>{importNotice.message}</span>
+          <span>{importNotice.lastImportText}</span>
+        </div>
+      )}
 
       <div className="panel arrears-controls" aria-label="Tanggal hitung tunggakan">
         <div className="field">
