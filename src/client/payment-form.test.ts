@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { emptyPaymentForm, paymentPayloadFromForm } from './payment-form';
+import {
+  emptyPaymentForm,
+  logReceiptThenOpen,
+  paymentPayloadFromForm,
+  receiptDraftForPayment,
+  type ReceiptTab
+} from './payment-form';
 
 describe('payment form', () => {
   it('mengubah input form valid menjadi payload API', () => {
@@ -36,5 +42,198 @@ describe('payment form', () => {
       ...emptyPaymentForm('2026-12-01'),
       method: 'cash'
     })).toEqual({ ok: false, error: 'Rumah dan akun pembayaran wajib dipilih.' });
+  });
+});
+
+function paymentForReceipt(overrides: Record<string, unknown> = {}) {
+  return {
+    household_id: 7,
+    head_name: 'Kepala Fiktif 7',
+    wa_phone: '0812-3456 7890',
+    amount_sen: 40_000_000,
+    entry_kind: 'normal' as const,
+    reversed_by_payment_id: null,
+    allocations: [
+      { bill_month: '2026-11', amount_sen: 20_000_000, is_opening_arrears: false },
+      { bill_month: '2026-10', amount_sen: 20_000_000, is_opening_arrears: false }
+    ],
+    ...overrides
+  };
+}
+
+function fakeReceiptTab(events: string[]): ReceiptTab {
+  const location = {
+    value: '',
+    get href() {
+      return this.value;
+    },
+    set href(next: string) {
+      this.value = next;
+      events.push(`url:${next}`);
+    }
+  };
+  return {
+    location,
+    opener: {},
+    focus: () => events.push('focus')
+  };
+}
+
+describe('bukti bayar WA', () => {
+  it('menyusun pesan dari nama, bulan alokasi urut, dan nominal serta menormalkan URL WA', () => {
+    const draft = receiptDraftForPayment(paymentForReceipt());
+
+    expect(draft).not.toBeNull();
+    expect(draft?.household_id).toBe(7);
+    expect(draft?.message).toContain('Kepala Fiktif 7');
+    expect(draft?.message).toContain('Oktober 2026, November 2026');
+    expect(draft?.message).toContain('Rp400.000');
+    expect(draft?.message).not.toContain('rekening');
+    expect(draft?.wa_url.startsWith('https://wa.me/6281234567890?text=')).toBe(true);
+    expect(decodeURIComponent(draft?.wa_url ?? '')).toContain('Oktober 2026, November 2026');
+  });
+
+  it('hanya tersedia untuk entri normal aktif dengan nomor WA valid', () => {
+    expect(receiptDraftForPayment(paymentForReceipt({ entry_kind: 'reversal' as const }))).toBeNull();
+    expect(receiptDraftForPayment(paymentForReceipt({ reversed_by_payment_id: 99 }))).toBeNull();
+    expect(receiptDraftForPayment(paymentForReceipt({ wa_phone: null }))).toBeNull();
+    expect(receiptDraftForPayment(paymentForReceipt({ wa_phone: '0812' }))).toBeNull();
+  });
+
+  it('mereservasi tab kosong sinkron, mencatat log bukti, baru mengisi URL WA', async () => {
+    const events: string[] = [];
+    const tab = fakeReceiptTab(events);
+    const payment = paymentForReceipt();
+
+    const result = await logReceiptThenOpen(payment, {
+      openBlank: () => {
+        events.push('blank');
+        return tab;
+      },
+      openUrl: () => {
+        events.push('open-url-fallback');
+        return null;
+      },
+      logReceipt: async (draft) => {
+        events.push(`log:${draft.household_id}:${draft.message.includes('Rp400.000')}`);
+      }
+    });
+
+    expect(result.status).toBe('opened');
+    expect(result.logFailed).toBe(false);
+    expect(events[0]).toBe('blank');
+    expect(events.indexOf('log:7:true')).toBeGreaterThan(events.indexOf('blank'));
+    expect(events.findIndex((event) => event.startsWith('url:https://wa.me/'))).toBeGreaterThan(events.indexOf('log:7:true'));
+    expect(events).not.toContain('open-url-fallback');
+  });
+
+  it('tetap membuka WA dengan status log gagal bila pencatatan bukti gagal', async () => {
+    const events: string[] = [];
+    const tab = fakeReceiptTab(events);
+
+    const result = await logReceiptThenOpen(paymentForReceipt(), {
+      openBlank: () => tab,
+      openUrl: () => null,
+      logReceipt: async () => {
+        events.push('log');
+        throw new Error('server fiktif gagal');
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'opened', logFailed: true, popupBlocked: false });
+    expect(events.findIndex((event) => event.startsWith('url:https://wa.me/'))).toBeGreaterThan(events.indexOf('log'));
+  });
+
+  it('menganggap tab reservasi yang ditutup selama log sebagai gagal dibuka tanpa menulis URL', async () => {
+    const events: string[] = [];
+    const tab = fakeReceiptTab(events) as ReceiptTab & { closed?: boolean };
+
+    const result = await logReceiptThenOpen(paymentForReceipt(), {
+      openBlank: () => {
+        events.push('blank');
+        return tab;
+      },
+      openUrl: () => {
+        events.push('open-url-fallback');
+        return null;
+      },
+      logReceipt: async () => {
+        events.push('log');
+        tab.closed = true;
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true });
+    expect(events).toEqual(['blank', 'log']);
+    expect(events.some((event) => event.startsWith('url:https://wa.me/'))).toBe(false);
+  });
+
+  it('menangani kegagalan navigasi pada tab reservasi sebagai gagal dibuka', async () => {
+    const events: string[] = [];
+    const throwingTab: ReceiptTab = {
+      location: {
+        get href() {
+          return '';
+        },
+        set href(_next: string) {
+          events.push('navigation-failed');
+          throw new Error('tab fiktif tidak dapat dinavigasikan');
+        }
+      },
+      focus: () => events.push('focus')
+    };
+
+    const result = await logReceiptThenOpen(paymentForReceipt(), {
+      openBlank: () => throwingTab,
+      openUrl: () => null,
+      logReceipt: async () => {
+        events.push('log');
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true });
+    expect(events.indexOf('navigation-failed')).toBeGreaterThan(events.indexOf('log'));
+  });
+
+  it('melaporkan popup blocked hanya setelah log dicoba', async () => {
+    const events: string[] = [];
+
+    const result = await logReceiptThenOpen(paymentForReceipt(), {
+      openBlank: () => {
+        events.push('blank-null');
+        return null;
+      },
+      openUrl: () => {
+        events.push('fallback-null');
+        return null;
+      },
+      logReceipt: async () => {
+        events.push('log');
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true, logFailed: false });
+    expect(events).toEqual(['blank-null', 'log', 'fallback-null']);
+  });
+
+  it('tidak mencatat atau membuka tab untuk pembayaran tanpa WA valid', async () => {
+    const events: string[] = [];
+
+    const result = await logReceiptThenOpen(paymentForReceipt({ wa_phone: null }), {
+      openBlank: () => {
+        events.push('blank');
+        return null;
+      },
+      openUrl: () => {
+        events.push('open-url');
+        return null;
+      },
+      logReceipt: async () => {
+        events.push('log');
+      }
+    });
+
+    expect(result.status).toBe('unavailable');
+    expect(events).toEqual([]);
   });
 });

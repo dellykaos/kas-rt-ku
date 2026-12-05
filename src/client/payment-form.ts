@@ -1,3 +1,6 @@
+import type { PaymentEntry } from './api';
+import { receiptMessage, waUrl } from '../shared/wa-reminder.js';
+
 export type PaymentFormValues = Record<'household_id' | 'paid_on' | 'months_count' | 'method' | 'account_id', string>;
 
 export type PaymentPayload = {
@@ -48,5 +51,106 @@ export function paymentPayloadFromForm(form: PaymentFormValues):
       method: form.method,
       account_id: form.account_id
     }
+  };
+}
+
+export type ReceiptDraft = {
+  household_id: number;
+  message: string;
+  wa_url: string;
+};
+
+export function receiptDraftForPayment(payment: Pick<PaymentEntry,
+  'household_id' | 'head_name' | 'wa_phone' | 'amount_sen' | 'entry_kind' | 'reversed_by_payment_id' | 'allocations'
+>): ReceiptDraft | null {
+  if (payment.entry_kind !== 'normal' || payment.reversed_by_payment_id !== null) {
+    return null;
+  }
+  const message = receiptMessage({
+    headName: payment.head_name,
+    billMonths: payment.allocations.map((allocation) => allocation.bill_month),
+    amountSen: payment.amount_sen
+  });
+  const url = waUrl(payment.wa_phone, message);
+  return url ? { household_id: payment.household_id, message, wa_url: url } : null;
+}
+
+export type ReceiptTab = {
+  location: { href: string };
+  focus?: () => void;
+  opener?: unknown;
+  closed?: boolean;
+};
+
+function receiptTabClosed(tab: ReceiptTab): boolean {
+  return tab.closed === true;
+}
+
+function navigateReservedReceiptTab(tab: ReceiptTab, url: string): boolean {
+  if (receiptTabClosed(tab)) {
+    return false;
+  }
+  try {
+    tab.location.href = url;
+    tab.focus?.();
+    return !receiptTabClosed(tab);
+  } catch {
+    return false;
+  }
+}
+
+function receiptTabIsOpen(tab: ReceiptTab | null): tab is ReceiptTab {
+  if (tab === null || receiptTabClosed(tab)) {
+    return false;
+  }
+  try {
+    tab.focus?.();
+    return !receiptTabClosed(tab);
+  } catch {
+    return false;
+  }
+}
+
+export type ReceiptClickResult = {
+  status: 'unavailable' | 'opened' | 'blocked';
+  logFailed: boolean;
+  popupBlocked: boolean;
+  draft: ReceiptDraft | null;
+};
+
+export async function logReceiptThenOpen(payment: Parameters<typeof receiptDraftForPayment>[0], deps: {
+  openBlank: () => ReceiptTab | null;
+  openUrl: (url: string) => ReceiptTab | null;
+  logReceipt: (draft: ReceiptDraft) => Promise<void>;
+}): Promise<ReceiptClickResult> {
+  const draft = receiptDraftForPayment(payment);
+  if (!draft) {
+    return { status: 'unavailable', logFailed: false, popupBlocked: false, draft: null };
+  }
+
+  const reservedTab = deps.openBlank();
+  if (reservedTab) {
+    reservedTab.opener = null;
+  }
+
+  let logFailed = false;
+  try {
+    await deps.logReceipt(draft);
+  } catch {
+    logFailed = true;
+  }
+
+  if (reservedTab) {
+    const opened = navigateReservedReceiptTab(reservedTab, draft.wa_url);
+    return { status: opened ? 'opened' : 'blocked', logFailed, popupBlocked: !opened, draft };
+  }
+
+  const fallbackTab = deps.openUrl(draft.wa_url);
+  const popupBlocked = !receiptTabIsOpen(fallbackTab);
+  return {
+    status: popupBlocked ? 'blocked' : 'opened',
+    logFailed,
+    popupBlocked,
+    draft
   };
 }

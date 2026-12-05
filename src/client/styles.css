@@ -800,6 +800,22 @@ select:focus-visible {
   font-size: 0.82rem;
 }
 
+.payment-card .card-actions {
+  padding: 12px 0 0;
+}
+
+.receipt-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 12px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.receipt-feedback .reminder-note {
+  margin: 0;
+}
+
 .payment-status-normal {
   color: var(--success);
 }

@@ -7,7 +7,13 @@ import {
   type PaymentEntry,
   type PaymentPreview
 } from './api';
-import { emptyPaymentForm, paymentPayloadFromForm, type PaymentFormValues } from './payment-form';
+import {
+  emptyPaymentForm,
+  logReceiptThenOpen,
+  paymentPayloadFromForm,
+  receiptDraftForPayment,
+  type PaymentFormValues
+} from './payment-form';
 import { formatRupiah } from '../shared/domain.js';
 
 function todayString(): string {
@@ -45,6 +51,9 @@ export default function PaymentsPage() {
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [reversalPendingId, setReversalPendingId] = useState<number | null>(null);
+  const [receiptPendingIds, setReceiptPendingIds] = useState<Record<number, boolean>>({});
+  const [receiptNotes, setReceiptNotes] = useState<Record<number, string>>({});
+  const [manualReceiptUrls, setManualReceiptUrls] = useState<Record<number, string>>({});
   const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -167,6 +176,46 @@ export default function PaymentsPage() {
     }
   }
 
+  async function sendReceipt(payment: PaymentEntry) {
+    if (receiptPendingIds[payment.id]) {
+      return;
+    }
+    setReceiptPendingIds((current) => ({ ...current, [payment.id]: true }));
+    setReceiptNotes((current) => ({ ...current, [payment.id]: '' }));
+    setManualReceiptUrls((current) => ({ ...current, [payment.id]: '' }));
+    setError('');
+    setMessage('');
+
+    try {
+      const outcome = await logReceiptThenOpen(payment, {
+        openBlank: () => window.open('', '_blank'),
+        openUrl: (url) => window.open(url, '_blank', 'noopener'),
+        logReceipt: async (draft) => {
+          await api<{ ok: boolean; created_at: string }>(`/api/households/${draft.household_id}/reminders`, {
+            method: 'POST',
+            body: JSON.stringify({ kind: 'bukti', message: draft.message })
+          });
+        }
+      });
+
+      const noteParts: string[] = [];
+      if (outcome.logFailed) {
+        noteParts.push('Catatan bukti bayar gagal disimpan, tetapi WhatsApp tetap dibuka.');
+      }
+      if (outcome.popupBlocked) {
+        noteParts.push('WhatsApp tidak terbuka di tab baru. Gunakan tautan Buka WA manual.');
+        if (outcome.draft) {
+          setManualReceiptUrls((current) => ({ ...current, [payment.id]: outcome.draft?.wa_url ?? '' }));
+        }
+      }
+      if (noteParts.length > 0) {
+        setReceiptNotes((current) => ({ ...current, [payment.id]: noteParts.join(' ') }));
+      }
+    } finally {
+      setReceiptPendingIds((current) => ({ ...current, [payment.id]: false }));
+    }
+  }
+
   return (
     <section className="page-section" aria-labelledby="pembayaran-title">
       <div className="page-heading">
@@ -248,6 +297,9 @@ export default function PaymentsPage() {
               {payments.map((payment) => {
                 const reversed = payment.reversed_by_payment_id !== null;
                 const isReversal = payment.entry_kind === 'reversal';
+                const receiptDraft = receiptDraftForPayment(payment);
+                const receiptNote = receiptNotes[payment.id] ?? '';
+                const manualReceiptUrl = manualReceiptUrls[payment.id] ?? '';
                 return (
                   <article className={`payment-card ${isReversal ? 'is-reversal' : ''} ${reversed ? 'is-reversed' : ''}`} key={payment.id}>
                     <header>
@@ -280,11 +332,33 @@ export default function PaymentsPage() {
                     {isReversal && <p className="payment-pair-note">Membalikkan entri #{payment.reverses_payment_id}.</p>}
                     {reversed && <p className="payment-pair-note">Dibatalkan oleh entri #{payment.reversed_by_payment_id}.</p>}
                     {!isReversal && !reversed && (
-                      <div className="button-row card-actions">
-                        <button className="danger-button" type="button" disabled={reversalPendingId === payment.id} onClick={() => void reversePayment(payment)}>
-                          {reversalPendingId === payment.id ? 'Membatalkan…' : 'Batalkan'}
-                        </button>
-                      </div>
+                      <>
+                        <div className="button-row card-actions">
+                          {receiptDraft && (
+                            <button
+                              className="quiet-button receipt-button"
+                              type="button"
+                              disabled={receiptPendingIds[payment.id] === true}
+                              onClick={() => void sendReceipt(payment)}
+                            >
+                              {receiptPendingIds[payment.id] === true ? 'Memproses…' : 'Kirim bukti'}
+                            </button>
+                          )}
+                          <button className="danger-button" type="button" disabled={reversalPendingId === payment.id} onClick={() => void reversePayment(payment)}>
+                            {reversalPendingId === payment.id ? 'Membatalkan…' : 'Batalkan'}
+                          </button>
+                        </div>
+                        {(receiptNote || manualReceiptUrl) && (
+                          <div className="receipt-feedback">
+                            {receiptNote && <p className="reminder-note" role="status">{receiptNote}</p>}
+                            {manualReceiptUrl && (
+                              <a className="manual-wa-link" href={manualReceiptUrl} target="_blank" rel="noopener noreferrer">
+                                Buka WA manual
+                              </a>
+                            )}
+                          </div>
+                        )}
+                      </>
                     )}
                   </article>
                 );
