@@ -80,10 +80,12 @@ export default function ArrearsPage() {
 
       const noteParts: string[] = [];
       if (outcome.logFailed) {
-        noteParts.push('Catatan terakhir diingatkan gagal disimpan, tetapi WhatsApp tetap dibuka.');
+        noteParts.push(outcome.popupUncertain
+          ? 'Catatan terakhir diingatkan gagal disimpan.'
+          : 'Catatan terakhir diingatkan gagal disimpan, tetapi WhatsApp tetap dibuka.');
       }
-      if (outcome.popupBlocked) {
-        noteParts.push('Popup WhatsApp diblokir browser. Gunakan tautan Buka WA manual.');
+      if (outcome.popupUncertain) {
+        noteParts.push('WhatsApp mungkin sudah terbuka di tab baru. Jika tab baru tidak muncul, gunakan tautan Buka WA manual.');
         setManualWaLinks((current) => ({ ...current, [row.household_id]: row.wa_url ?? '' }));
       }
       if (noteParts.length > 0) {

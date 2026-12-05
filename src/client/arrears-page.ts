@@ -173,10 +173,10 @@ export type ReminderTab = {
 };
 
 export type ReminderClickResult = {
-  status: 'no-wa' | 'cancelled' | 'opened' | 'blocked';
+  status: 'no-wa' | 'cancelled' | 'opened' | 'uncertain';
   logFailed: boolean;
   loggedAt: string | null;
-  popupBlocked: boolean;
+  popupUncertain: boolean;
 };
 
 export async function logReminderThenOpen(row: ReminderRow, deps: {
@@ -187,14 +187,14 @@ export async function logReminderThenOpen(row: ReminderRow, deps: {
   now?: () => Date;
 }): Promise<ReminderClickResult> {
   if (!row.wa_url) {
-    return { status: 'no-wa', logFailed: false, loggedAt: null, popupBlocked: false };
+    return { status: 'no-wa', logFailed: false, loggedAt: null, popupUncertain: false };
   }
 
   const warning = reminderWarningText(row, deps.now?.());
   if (warning) {
     const approved = deps.confirmWarning(`Kavling ${row.household_label} sudah diingatkan ${reminderAgeDays(row.last_reminded_at ?? '', deps.now?.())} hari lalu. Buka WhatsApp lagi?`);
     if (!approved) {
-      return { status: 'cancelled', logFailed: false, loggedAt: null, popupBlocked: false };
+      return { status: 'cancelled', logFailed: false, loggedAt: null, popupUncertain: false };
     }
   }
 
@@ -214,16 +214,16 @@ export async function logReminderThenOpen(row: ReminderRow, deps: {
   if (reservedTab) {
     reservedTab.location.href = row.wa_url;
     reservedTab.focus?.();
-    return { status: 'opened', logFailed, loggedAt, popupBlocked: false };
+    return { status: 'opened', logFailed, loggedAt, popupUncertain: false };
   }
 
   const fallbackTab = deps.openUrl(row.wa_url);
   fallbackTab?.focus?.();
-  const popupBlocked = fallbackTab === null;
+  const popupUncertain = fallbackTab === null;
   return {
-    status: popupBlocked ? 'blocked' : 'opened',
+    status: popupUncertain ? 'uncertain' : 'opened',
     logFailed,
     loggedAt,
-    popupBlocked
+    popupUncertain
   };
 }
