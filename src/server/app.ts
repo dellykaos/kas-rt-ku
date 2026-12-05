@@ -7,9 +7,10 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { join } from 'node:path';
 import type { AppDatabase } from './db/index.js';
-import { accounts, bankImports, bankTxMatches, households, householdStatusChanges, paymentAllocations, payments, senderAliases, sessions, settings, users } from './db/schema.js';
+import { accounts, bankImports, bankTxMatches, households, householdStatusChanges, paymentAllocations, payments, senderAliases, sessions, settings, users, waReminders } from './db/schema.js';
 import { allocatePayment, arrearsFor, billingCycleForDate, bookMonth, isValidDate, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
 import { normalizeSenderName } from '../shared/bca.js';
+import { reminderMessage, waUrl } from '../shared/wa-reminder.js';
 
 const sessionCookieName = 'kasrt_session';
 const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
@@ -22,9 +23,9 @@ type Variables = {
   user: UserRow;
 };
 
-export function createApp({ db, clientRoot }: { db: AppDatabase; clientRoot?: string }) {
+export function createApp({ db, clientRoot, now }: { db: AppDatabase; clientRoot?: string; now?: () => Date }) {
   const app = new Hono();
-  app.route('/api', createApi(db));
+  app.route('/api', createApi(db, { now }));
   if (clientRoot) {
     app.use('*', serveStatic({ root: clientRoot }));
     app.get('*', serveStatic({ path: join(clientRoot, 'index.html') }));
@@ -32,7 +33,8 @@ export function createApp({ db, clientRoot }: { db: AppDatabase; clientRoot?: st
   return app;
 }
 
-export function createApi(db: AppDatabase) {
+export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
+  const now = options.now ?? (() => new Date());
   const api = new Hono<{ Variables: Variables }>();
   const loginAttemptsByIp = new Map<string, number[]>();
   let loginAttemptsForAccount: number[] = [];
@@ -300,6 +302,143 @@ export function createApi(db: AppDatabase) {
 
     rows.sort((left, right) => right.total_amount_sen - left.total_amount_sen);
     return c.json({ date, households: rows });
+  });
+
+
+  api.get('/reminders', (c) => {
+    const date = c.req.query('date') ?? localDateString(now());
+    if (!isValidDate(date)) {
+      return c.json({ error: 'Tanggal harus memakai format YYYY-MM-DD.' }, 400);
+    }
+
+    const settingsValues = readSettings(db);
+    const domainSettings = {
+      billingOpenDay: settingsValues.billing_open_day,
+      dueDay: settingsValues.due_day,
+      bookCutoffDay: settingsValues.book_cutoff_day,
+      monthlyFeeSen: settingsValues.monthly_fee_sen
+    };
+    const householdRows = db.select().from(households)
+      .orderBy(asc(households.houseNumber), asc(households.houseLetter))
+      .all();
+    const rows = [];
+
+    try {
+      const cycle = billingCycleForDate(date, domainSettings);
+      for (const household of householdRows) {
+        const result = arrearsFor({
+          household: {
+            billingStartMonth: household.billingStartMonth,
+            openingArrearsMonths: household.openingArrearsMonths
+          },
+          statusChanges: statusChangesFor(db, household.id).map((row) => ({
+            status: row.status,
+            effectiveMonth: row.effective_month
+          })),
+          asOfDate: date,
+          existingAllocations: allocationsForHousehold(db, household.id).map((row) => ({
+            billMonth: row.billMonth,
+            amountSen: row.amountSen,
+            isOpeningArrears: row.isOpeningArrears
+          })),
+          settings: domainSettings
+        });
+        const activeArrears = result.arrears.filter((entry) => !entry.frozen);
+        if (activeArrears.length === 0 && !result.running) {
+          continue;
+        }
+
+        const running = result.running
+          ? { month: result.running.month, amount_sen: result.running.amountSen }
+          : null;
+        const totalAmountSen = activeArrears.reduce((total, entry) => total + entry.amountSen, 0)
+          + (result.running?.amountSen ?? 0);
+        const transferAmountSen = totalAmountSen + household.uniqueCode * 100;
+        const message = reminderMessage({
+          headName: household.headName,
+          label: household.label,
+          arrears: activeArrears.map((entry) => ({ month: entry.month, amountSen: entry.amountSen })),
+          running: result.running ? { month: result.running.month, amountSen: result.running.amountSen } : null,
+          dueDate: cycle.dueDate,
+          bcaAccountNo: settingsValues.bca_account_no,
+          bcaAccountName: settingsValues.bca_account_name,
+          uniqueCode: household.uniqueCode,
+          template: settingsValues.wa_reminder_template
+        });
+        const lastRemindedAt = lastReminderAtFor(db, household.id);
+        const warnedRecently = lastRemindedAt !== null
+          && now().getTime() - new Date(lastRemindedAt).getTime() < 7 * 24 * 60 * 60 * 1000;
+
+        rows.push({
+          household_id: household.id,
+          household_label: household.label,
+          head_name: household.headName,
+          wa_phone: household.waPhone,
+          unique_code: household.uniqueCode,
+          arrears: activeArrears.map((entry) => ({
+            month: entry.month,
+            amount_sen: entry.amountSen,
+            is_opening_arrears: entry.isOpeningArrears
+          })),
+          running,
+          total_amount_sen: totalAmountSen,
+          transfer_amount_sen: transferAmountSen,
+          message,
+          wa_url: waUrl(household.waPhone, message),
+          last_reminded_at: lastRemindedAt,
+          warned_recently: warnedRecently
+        });
+      }
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Pengingat tidak dapat dihitung.' }, 400);
+    }
+
+    rows.sort((left, right) => {
+      const leftArrearsSen = left.arrears.reduce((total, entry) => total + entry.amount_sen, 0);
+      const rightArrearsSen = right.arrears.reduce((total, entry) => total + entry.amount_sen, 0);
+      return rightArrearsSen - leftArrearsSen
+        || (left.household_label < right.household_label ? -1 : left.household_label > right.household_label ? 1 : 0);
+    });
+    const latestImport = db.select({ createdAt: bankImports.createdAt }).from(bankImports)
+      .orderBy(desc(bankImports.createdAt), desc(bankImports.id))
+      .limit(1)
+      .get();
+    return c.json({
+      date,
+      due_day: settingsValues.due_day,
+      billing_open_day: settingsValues.billing_open_day,
+      book_cutoff_day: settingsValues.book_cutoff_day,
+      bca_account_no: settingsValues.bca_account_no,
+      bca_account_name: settingsValues.bca_account_name,
+      last_bank_import_at: latestImport?.createdAt ?? null,
+      households: rows
+    });
+  });
+
+  api.post('/households/:id/reminders', async (c) => {
+    const household = findHousehold(db, c.req.param('id'));
+    if (!household) {
+      return c.json({ error: 'Kavling tidak ditemukan.' }, 404);
+    }
+    const body = await parseJson(c.req.raw);
+    const kind = body.kind;
+    const message = body.message;
+    if (kind !== 'reminder' && kind !== 'bukti') {
+      return c.json({ error: 'Jenis catatan WA harus reminder atau bukti.' }, 400);
+    }
+    if (typeof message !== 'string' || message.trim() === '') {
+      return c.json({ error: 'Pesan WA wajib diisi.' }, 400);
+    }
+
+    const createdAt = now().toISOString();
+    db.insert(waReminders).values({
+      householdId: household.id,
+      kind,
+      message,
+      recordedBy: c.get('user').id,
+      createdAt
+    }).run();
+    return c.json({ ok: true, created_at: createdAt }, 201);
   });
 
   api.get('/summary/dues', (c) => {
@@ -856,6 +995,20 @@ function allocationsForHousehold(db: AppDatabase, householdId: number, asOfDate?
     .all();
 }
 
+
+function lastReminderAtFor(db: AppDatabase, householdId: number): string | null {
+  const rows = db.select({ createdAt: waReminders.createdAt, kind: waReminders.kind }).from(waReminders)
+    .where(eq(waReminders.householdId, householdId))
+    .all();
+  let latest: string | null = null;
+  for (const row of rows) {
+    if (row.kind === 'reminder' && (latest === null || row.createdAt > latest)) {
+      latest = row.createdAt;
+    }
+  }
+  return latest;
+}
+
 function findPayment(db: AppDatabase, idValue: string): PaymentRow | null {
   if (!/^\d+$/.test(idValue)) {
     return null;
@@ -884,6 +1037,7 @@ function serializePayment(db: AppDatabase, row: PaymentRow) {
     household_id: row.householdId,
     household_label: household?.label ?? '?',
     head_name: household?.headName ?? '',
+    wa_phone: household?.waPhone ?? null,
     paid_on: row.paidOn,
     months_count: row.monthsCount,
     amount_sen: row.amountSen,

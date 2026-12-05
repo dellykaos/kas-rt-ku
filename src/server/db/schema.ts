@@ -109,6 +109,15 @@ export const senderAliases = sqliteTable('sender_aliases', {
   uniqueIndex('sender_aliases_sender_name_unique').on(table.senderName)
 ]);
 
+export const waReminders = sqliteTable('wa_reminders', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  householdId: integer('household_id').notNull().references(() => households.id, { onDelete: 'restrict' }),
+  kind: text('kind', { enum: ['reminder', 'bukti'] }).notNull(),
+  message: text('message').notNull(),
+  recordedBy: integer('recorded_by').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  createdAt: text('created_at').notNull()
+});
+
 export const sessions = sqliteTable('sessions', {
   tokenHash: text('token_hash').primaryKey(),
   userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),

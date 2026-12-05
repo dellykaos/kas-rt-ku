@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { createDatabase } from './db/index.js';
-import { paymentAllocations, payments } from './db/schema.js';
+import { bankImports, paymentAllocations, payments, users, waReminders } from './db/schema.js';
 
 function makeApp() {
   const database = createDatabase(':memory:');
@@ -915,6 +915,310 @@ describe('arrears API', () => {
     expect(body.households[0].arrears_months).toBe(0);
     expect(body.households[0].total_amount_sen).toBe(0);
     expect(body.households[0].running).toBeNull();
+
+    close();
+  });
+});
+
+
+describe('reminders API', () => {
+  async function setBcaSettings(app: ReturnType<typeof createApp>, cookie: string) {
+    const response = await app.request('/api/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        bca_account_no: '1234567890',
+        bca_account_name: 'Bendahara Fiktif'
+      })
+    });
+    expect(response.status).toBe(200);
+  }
+
+  it('menyajikan skenario 6A: tunggakan Okt-Nov, tagihan Des, total, nominal unik, pesan, dan URL WA', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    await setBcaSettings(app, cookie);
+    const household = await createHouseholdForPayment(app, cookie, {
+      wa_phone: '0812-3456 7890',
+      billing_start_month: '2026-10'
+    });
+
+    const response = await app.request('/api/reminders?date=2026-12-01', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({
+      date: '2026-12-01',
+      due_day: 5,
+      billing_open_day: 25,
+      book_cutoff_day: 24,
+      bca_account_no: '1234567890',
+      bca_account_name: 'Bendahara Fiktif',
+      last_bank_import_at: null
+    });
+    expect(body.households).toHaveLength(1);
+    const row = body.households[0];
+    expect(row).toMatchObject({
+      household_id: household.id,
+      household_label: '6A',
+      head_name: 'Kepala Fiktif 6A',
+      wa_phone: '0812-3456 7890',
+      unique_code: 61,
+      running: { month: '2026-12', amount_sen: 20_000_000 },
+      total_amount_sen: 60_000_000,
+      transfer_amount_sen: 60_006_100,
+      last_reminded_at: null,
+      warned_recently: false
+    });
+    expect(row.arrears).toEqual([
+      { month: '2026-10', amount_sen: 20_000_000, is_opening_arrears: false },
+      { month: '2026-11', amount_sen: 20_000_000, is_opening_arrears: false }
+    ]);
+    expect(row.message).toContain('- iuran Oktober 2026 sebesar Rp200.000');
+    expect(row.message).toContain('- iuran November 2026 sebesar Rp200.000');
+    expect(row.message).toContain('Tagihan berjalan: iuran Desember Rp200.000, jatuh tempo 5 Des 2026');
+    expect(row.message).toContain('Total tagihan Rp600.000');
+    expect(row.message).toContain('transfer Rp600.061');
+    expect(row.wa_url).toBe(`https://wa.me/6281234567890?text=${encodeURIComponent(row.message)}`);
+
+    close();
+  });
+
+  it('menyajikan pesan tagihan berjalan pada 26 Nov untuk rumah tanpa tunggakan', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+    const payment = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        household_id: household.id,
+        paid_on: '2026-09-01',
+        months_count: 3,
+        method: 'transfer',
+        account_id: 'bca'
+      })
+    });
+    expect(payment.status).toBe(201);
+
+    const response = await app.request('/api/reminders?date=2026-11-26', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.households).toHaveLength(1);
+    expect(body.households[0].arrears).toEqual([]);
+    expect(body.households[0].running).toEqual({ month: '2026-12', amount_sen: 20_000_000 });
+    expect(body.households[0].message).toContain('iuran Desember Rp200.000, jatuh tempo 5 Des 2026');
+    expect(body.households[0].message).not.toContain('Tunggakan:');
+
+    close();
+  });
+
+  it('menyaring rumah disita, tetap menyertakan rumah kosong, dan memberi wa_url null tanpa nomor WA', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const seized = await createHouseholdForPayment(app, cookie, {
+      house_number: 8,
+      house_letter: '',
+      head_name: 'Kepala Fiktif 8',
+      wa_phone: '081200000008'
+    });
+    const emptyHouse = await createHouseholdForPayment(app, cookie, {
+      house_number: 9,
+      house_letter: '',
+      head_name: 'Kepala Fiktif 9',
+      wa_phone: '081200000009'
+    });
+    const noPhone = await createHouseholdForPayment(app, cookie, {
+      house_number: 11,
+      house_letter: '',
+      head_name: 'Kepala Fiktif 11',
+      wa_phone: null
+    });
+    for (const [household, status] of [[seized, 'disita'], [emptyHouse, 'kosong']] as const) {
+      const response = await app.request(`/api/households/${household.id}/status-changes`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ status, effective_month: '2026-09' })
+      });
+      expect(response.status).toBe(201);
+    }
+
+    const response = await app.request('/api/reminders?date=2026-12-10', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    const labels = body.households.map((row: { household_label: string }) => row.household_label);
+    expect(labels).toContain('9');
+    expect(labels).toContain('11');
+    expect(labels).not.toContain('8');
+    const emptyRow = body.households.find((row: { household_id: number }) => row.household_id === emptyHouse.id);
+    expect(emptyRow.wa_url).toContain('https://wa.me/6281200000009?text=');
+    const noPhoneRow = body.households.find((row: { household_id: number }) => row.household_id === noPhone.id);
+    expect(noPhoneRow.wa_phone).toBeNull();
+    expect(noPhoneRow.wa_url).toBeNull();
+
+    close();
+  });
+
+  it('tetap menyertakan rumah yang kembali dihuni hanya dengan tagihan berjalan, tanpa bulan frozen', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie, {
+      house_number: 10,
+      house_letter: '',
+      head_name: 'Kepala Fiktif 10',
+      wa_phone: '081200000010'
+    });
+    for (const change of [
+      { status: 'disita', effective_month: '2027-01' },
+      { status: 'dihuni', effective_month: '2027-03' }
+    ]) {
+      const response = await app.request(`/api/households/${household.id}/status-changes`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify(change)
+      });
+      expect(response.status).toBe(201);
+    }
+    const payment = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        household_id: household.id,
+        paid_on: '2027-03-01',
+        months_count: 1,
+        method: 'transfer',
+        account_id: 'bca'
+      })
+    });
+    expect(payment.status).toBe(201);
+
+    const response = await app.request('/api/reminders?date=2027-03-26', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.households).toHaveLength(1);
+    expect(body.households[0]).toMatchObject({
+      household_id: household.id,
+      arrears: [],
+      running: { month: '2027-04', amount_sen: 20_000_000 },
+      total_amount_sen: 20_000_000,
+      transfer_amount_sen: 20_010_000
+    });
+    expect(body.households[0].message).toContain('iuran April Rp200.000');
+    expect(body.households[0].message).not.toContain('Tunggakan:');
+
+    close();
+  });
+
+  it('mencatat POST reminder/bukti, hanya reminder mempengaruhi last_reminded_at, dan batas warned_recently tujuh hari memakai waktu suntik', async () => {
+    const database = createDatabase(':memory:');
+    let now = new Date('2026-12-08T12:00:00.000Z');
+    const app = createApp({ db: database.db, now: () => now });
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+
+    const proof = await app.request(`/api/households/${household.id}/reminders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ kind: 'bukti', message: 'Bukti pembayaran fiktif' })
+    });
+    expect(proof.status).toBe(201);
+
+    let response = await app.request('/api/reminders?date=2026-12-08', { headers: { cookie } });
+    let body = await response.json();
+    expect(body.households[0].last_reminded_at).toBeNull();
+    expect(body.households[0].warned_recently).toBe(false);
+
+    const reminder = await app.request(`/api/households/${household.id}/reminders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ kind: 'reminder', message: 'Pengingat fiktif' })
+    });
+    expect(reminder.status).toBe(201);
+    expect(await reminder.json()).toEqual({ ok: true, created_at: '2026-12-08T12:00:00.000Z' });
+
+    const rows = database.db.select().from(waReminders).all();
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.kind).sort()).toEqual(['bukti', 'reminder']);
+    expect(rows.find((row) => row.kind === 'reminder')).toMatchObject({
+      householdId: household.id,
+      message: 'Pengingat fiktif',
+      createdAt: '2026-12-08T12:00:00.000Z'
+    });
+
+    response = await app.request('/api/reminders?date=2026-12-08', { headers: { cookie } });
+    body = await response.json();
+    expect(body.households[0].last_reminded_at).toBe('2026-12-08T12:00:00.000Z');
+    expect(body.households[0].warned_recently).toBe(true);
+
+    now = new Date('2026-12-15T11:59:59.000Z');
+    response = await app.request('/api/reminders?date=2026-12-08', { headers: { cookie } });
+    body = await response.json();
+    expect(body.households[0].warned_recently).toBe(true);
+
+    now = new Date('2026-12-15T12:00:00.000Z');
+    response = await app.request('/api/reminders?date=2026-12-08', { headers: { cookie } });
+    body = await response.json();
+    expect(body.households[0].warned_recently).toBe(false);
+
+    database.close();
+  });
+
+  it('menolak kind/message tidak valid dan menyertakan last_bank_import_at dari impor terakhir', async () => {
+    const { app, db, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+
+    const badKind = await app.request(`/api/households/${household.id}/reminders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ kind: 'terkirim', message: 'Pesan fiktif' })
+    });
+    expect(badKind.status).toBe(400);
+    const emptyMessage = await app.request(`/api/households/${household.id}/reminders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ kind: 'reminder', message: '' })
+    });
+    expect(emptyMessage.status).toBe(400);
+
+    const user = db.select().from(users).all()[0];
+    db.insert(bankImports).values({
+      autoCount: 1,
+      manualCount: 0,
+      duplicateCount: 0,
+      pendingCount: 0,
+      discardedCount: 0,
+      importedBy: user.id,
+      createdAt: '2026-12-07T08:30:00.000Z'
+    }).run();
+
+    const response = await app.request('/api/reminders?date=2026-12-08', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    expect((await response.json()).last_bank_import_at).toBe('2026-12-07T08:30:00.000Z');
+
+    close();
+  });
+
+  it('memuat wa_phone pada serializer GET /api/payments', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie, { wa_phone: '081200000006' });
+    const created = await app.request('/api/payments', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        household_id: household.id,
+        paid_on: '2026-12-01',
+        months_count: 1,
+        method: 'transfer',
+        account_id: 'bca'
+      })
+    });
+    expect(created.status).toBe(201);
+
+    const listed = await app.request('/api/payments', { headers: { cookie } });
+    expect(listed.status).toBe(200);
+    const rows = await listed.json();
+    expect(rows[0].wa_phone).toBe('081200000006');
 
     close();
   });

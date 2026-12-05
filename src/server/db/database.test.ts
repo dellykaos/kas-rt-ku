@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { accounts, households, settings, users } from './schema.js';
 import { createDatabase } from './index.js';
@@ -48,6 +49,32 @@ describe('database foundation', () => {
     expect(openingArrearsMonthsFor(db, household.id)).toBe(2);
     expect(() => openingArrearsMonthsFor(db, 999)).toThrow('Kavling tidak ditemukan.');
     close();
+  });
+
+
+  it('menimpa template WA lama yang belum diubah, tetapi mempertahankan template kustom', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const directory = mkdtempSync(join(tmpdir(), 'kasrt-db-'));
+    const dbPath = join(directory, 'kas-rt.db');
+    const oldTemplate = 'Assalamu’alaikum Bapak/Ibu, ini pengingat iuran kas RT bulan {bulan} sebesar {nominal}. Terima kasih.';
+
+    const first = createDatabase(dbPath);
+    first.db.update(settings).set({ value: oldTemplate }).where(eq(settings.key, 'wa_reminder_template')).run();
+    first.close();
+    const migrated = createDatabase(dbPath);
+    const upgraded = migrated.db.select().from(settings).all().find((row) => row.key === 'wa_reminder_template')?.value ?? '';
+    expect(upgraded).toContain('{rincian}');
+    expect(upgraded).not.toContain('{bulan}');
+    migrated.db.update(settings).set({ value: 'Template kustom fiktif {nama}' }).where(eq(settings.key, 'wa_reminder_template')).run();
+    migrated.close();
+
+    const reopened = createDatabase(dbPath);
+    const custom = reopened.db.select().from(settings).all().find((row) => row.key === 'wa_reminder_template')?.value;
+    expect(custom).toBe('Template kustom fiktif {nama}');
+    reopened.close();
+    rmSync(directory, { recursive: true, force: true });
   });
 
 });
