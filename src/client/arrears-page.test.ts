@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { allArrearsFrozen, arrearsMonthLabels, formatMonthShort } from './arrears-page';
+import type { ReminderRow } from './api';
+import {
+  allArrearsFrozen,
+  arrearsMonthLabels,
+  arrearsOnlyAmountSen,
+  formatMonthShort,
+  formatReminderDate,
+  logReminderThenOpen,
+  reminderAgeDays,
+  reminderWarningText,
+  splitReminderRows,
+  type ReminderTab
+} from './arrears-page';
 
 describe('arrears page helpers', () => {
   it('mengelompokkan blok tunggakan lama tanpa mengarang bulan kalender aslinya', () => {
@@ -35,5 +47,207 @@ describe('arrears page helpers', () => {
       { month: '2026-10', amount_sen: 20_000_000, is_opening_arrears: false, frozen: true },
       { month: '2027-06', amount_sen: 20_000_000, is_opening_arrears: false, frozen: false }
     ])).toBe(false);
+  });
+});
+
+function reminderRow(overrides: Partial<ReminderRow> = {}): ReminderRow {
+  return {
+    household_id: 1,
+    household_label: '6A',
+    head_name: 'Kepala Fiktif 6A',
+    wa_phone: '081200000006',
+    unique_code: 61,
+    arrears: [{ month: '2026-11', amount_sen: 20_000_000, is_opening_arrears: false }],
+    running: { month: '2026-12', amount_sen: 20_000_000 },
+    total_amount_sen: 40_000_000,
+    transfer_amount_sen: 40_006_100,
+    message: 'Pesan fiktif',
+    wa_url: 'https://wa.me/6281200000006?text=Pesan%20fiktif',
+    last_reminded_at: null,
+    warned_recently: false,
+    ...overrides
+  };
+}
+
+function fakeTab(events: string[]): ReminderTab {
+  const location = {
+    value: '',
+    get href() {
+      return this.value;
+    },
+    set href(next: string) {
+      this.value = next;
+      events.push(`url:${next}`);
+    }
+  };
+  return {
+    location,
+    opener: {},
+    focus: () => events.push('focus')
+  };
+}
+
+describe('pengingat WA di halaman tunggakan', () => {
+  it('memisahkan rumah menunggak dari daftar tagihan berjalan belum lunas', () => {
+    const withArrears = reminderRow();
+    const runningOnly = reminderRow({ household_id: 2, arrears: [], running: { month: '2026-12', amount_sen: 20_000_000 } });
+    const done = reminderRow({ household_id: 3, arrears: [], running: null });
+
+    expect(splitReminderRows([withArrears, runningOnly, done])).toEqual({
+      withArrears: [withArrears],
+      runningOnly: [runningOnly]
+    });
+  });
+
+  it('menghitung total tunggakan tanpa mencampur tagihan berjalan', () => {
+    expect(arrearsOnlyAmountSen(reminderRow())).toBe(20_000_000);
+  });
+
+  it('memformat riwayat dan umur peringatan terakhir', () => {
+    expect(formatReminderDate('2026-12-08T12:00:00')).toBe('8 Des 2026');
+    expect(reminderAgeDays('2026-12-06T12:00:00Z', new Date('2026-12-08T13:00:00Z'))).toBe(2);
+    expect(reminderWarningText(reminderRow({
+      warned_recently: true,
+      last_reminded_at: '2026-12-06T12:00:00Z'
+    }), new Date('2026-12-08T13:00:00Z'))).toBe('Sudah diingatkan 2 hari lalu');
+  });
+
+  it('memperingatkan lebih dulu, mereservasi tab kosong sinkron, mencatat log, baru mengisi URL WA', async () => {
+    const events: string[] = [];
+    const tab = fakeTab(events);
+    const row = reminderRow({
+      warned_recently: true,
+      last_reminded_at: '2026-12-06T12:00:00Z'
+    });
+
+    const result = await logReminderThenOpen(row, {
+      confirmWarning: (message) => {
+        events.push(`confirm:${message}`);
+        return true;
+      },
+      openBlank: () => {
+        events.push('blank');
+        return tab;
+      },
+      openUrl: () => {
+        events.push('open-url-fallback');
+        return null;
+      },
+      logReminder: async () => {
+        events.push('log');
+        return '2026-12-08T13:00:00.000Z';
+      },
+      now: () => new Date('2026-12-08T13:00:00Z')
+    });
+
+    expect(result).toEqual({
+      status: 'opened',
+      logFailed: false,
+      loggedAt: '2026-12-08T13:00:00.000Z',
+      popupBlocked: false
+    });
+    expect(events[0]).toBe('confirm:Kavling 6A sudah diingatkan 2 hari lalu. Buka WhatsApp lagi?');
+    expect(events.indexOf('blank')).toBeGreaterThan(0);
+    expect(events.indexOf('log')).toBeGreaterThan(events.indexOf('blank'));
+    expect(events.indexOf(`url:${row.wa_url}`)).toBeGreaterThan(events.indexOf('log'));
+    expect(events).not.toContain('open-url-fallback');
+  });
+
+  it('membatalkan tanpa log atau tab baru bila pengguna menolak peringatan', async () => {
+    const events: string[] = [];
+    const result = await logReminderThenOpen(reminderRow({
+      warned_recently: true,
+      last_reminded_at: '2026-12-06T12:00:00Z'
+    }), {
+      confirmWarning: () => {
+        events.push('confirm');
+        return false;
+      },
+      openBlank: () => {
+        events.push('blank');
+        return null;
+      },
+      openUrl: () => {
+        events.push('open-url');
+        return null;
+      },
+      logReminder: async () => {
+        events.push('log');
+        return '2026-12-08T13:00:00.000Z';
+      },
+      now: () => new Date('2026-12-08T13:00:00Z')
+    });
+
+    expect(result.status).toBe('cancelled');
+    expect(events).toEqual(['confirm']);
+  });
+
+  it('tetap membuka WA dengan catatan bila penyimpanan log gagal', async () => {
+    const events: string[] = [];
+    const tab = fakeTab(events);
+    const row = reminderRow();
+
+    const result = await logReminderThenOpen(row, {
+      confirmWarning: () => true,
+      openBlank: () => {
+        events.push('blank');
+        return tab;
+      },
+      openUrl: () => null,
+      logReminder: async () => {
+        events.push('log');
+        throw new Error('server fiktif gagal');
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'opened', logFailed: true, loggedAt: null });
+    expect(events.indexOf(`url:${row.wa_url}`)).toBeGreaterThan(events.indexOf('log'));
+  });
+
+  it('melaporkan popup blocked hanya setelah log dicoba', async () => {
+    const events: string[] = [];
+    const row = reminderRow();
+
+    const result = await logReminderThenOpen(row, {
+      confirmWarning: () => true,
+      openBlank: () => {
+        events.push('blank-null');
+        return null;
+      },
+      openUrl: (url) => {
+        events.push(`fallback:${url}`);
+        return null;
+      },
+      logReminder: async () => {
+        events.push('log');
+        return '2026-12-08T13:00:00.000Z';
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true });
+    expect(events.indexOf('log')).toBeGreaterThan(events.indexOf('blank-null'));
+    expect(events.indexOf(`fallback:${row.wa_url}`)).toBeGreaterThan(events.indexOf('log'));
+  });
+
+  it('tidak melakukan apa pun untuk rumah tanpa WA', async () => {
+    const events: string[] = [];
+    const result = await logReminderThenOpen(reminderRow({ wa_url: null, wa_phone: null }), {
+      confirmWarning: () => true,
+      openBlank: () => {
+        events.push('blank');
+        return null;
+      },
+      openUrl: () => {
+        events.push('open-url');
+        return null;
+      },
+      logReminder: async () => {
+        events.push('log');
+        return '';
+      }
+    });
+
+    expect(result.status).toBe('no-wa');
+    expect(events).toEqual([]);
   });
 });

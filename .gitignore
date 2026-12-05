@@ -12,3 +12,5 @@ coverage/
 backups/
 kasrt-backup-*.tar.gz
 kasrt-pre-restore-*.tar.gz
+test-results/
+playwright-report/
