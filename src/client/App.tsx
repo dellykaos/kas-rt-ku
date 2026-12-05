@@ -256,6 +256,9 @@ function SettingsPage() {
             value={form.wa_reminder_template}
             onChange={(event) => update('wa_reminder_template', event.target.value)}
           />
+          <p className="field-help">
+            Placeholder tersedia: <code>{'{nama}'}</code>, <code>{'{kavling}'}</code>, <code>{'{rincian}'}</code>, <code>{'{total}'}</code>, <code>{'{nominal_transfer}'}</code>, <code>{'{rekening}'}</code>, <code>{'{atas_nama}'}</code>, dan <code>{'{jatuh_tempo}'}</code>. Placeholder lain dibiarkan apa adanya.
+          </p>
         </fieldset>
 
         {error && <p className="form-error" role="alert">{error}</p>}

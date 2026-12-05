@@ -91,4 +91,7 @@ Verifikasi sebelum perubahan dikirim:
 pnpm test
 pnpm typecheck
 pnpm build
+
+# browser end-to-end (sekali per mesin: pnpm exec playwright install chromium)
+pnpm test:e2e
 ```

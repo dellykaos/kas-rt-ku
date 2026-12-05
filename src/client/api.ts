@@ -96,6 +96,39 @@ export type ArrearsResponse = {
   households: ArrearsRow[];
 };
 
+export type ReminderArrearsEntry = {
+  month: string;
+  amount_sen: number;
+  is_opening_arrears: boolean;
+};
+
+export type ReminderRow = {
+  household_id: number;
+  household_label: string;
+  head_name: string;
+  wa_phone: string | null;
+  unique_code: number;
+  arrears: ReminderArrearsEntry[];
+  running: { month: string; amount_sen: number } | null;
+  total_amount_sen: number;
+  transfer_amount_sen: number;
+  message: string;
+  wa_url: string | null;
+  last_reminded_at: string | null;
+  warned_recently: boolean;
+};
+
+export type RemindersResponse = {
+  date: string;
+  due_day: number;
+  billing_open_day: number;
+  book_cutoff_day: number;
+  bca_account_no: string;
+  bca_account_name: string;
+  last_bank_import_at: string | null;
+  households: ReminderRow[];
+};
+
 export type SenderAlias = {
   id: number;
   sender_name: string;
