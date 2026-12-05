@@ -24,6 +24,7 @@ import {
   readCashOpening,
   readReceiptImage,
   reverseCashTransaction,
+  reversedTransactionId,
   serializeCashTransaction,
   updateReceipt
 } from './cash-book.js';
@@ -631,7 +632,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       return c.json({ error: 'Bulan buku harus memakai format YYYY-MM.' }, 400);
     }
     try {
-      return c.json(listCashTransactions(db, month).map((row) => serializeCashTransaction(row)));
+      return c.json(listCashTransactions(db, month).map((row) => serializeCashTransaction(row, reversedTransactionId(db, row.id))));
     } catch (error) {
       return cashServiceResponse(c, error, 'Transaksi kas tidak dapat dibaca.');
     }
@@ -645,7 +646,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
     }
     try {
       const result = createCashTransaction(db, input.value, c.get('user').id);
-      return c.json(serializeCashTransaction(result.row), result.created ? 201 : 200);
+      return c.json(serializeCashTransaction(result.row, reversedTransactionId(db, result.row.id)), result.created ? 201 : 200);
     } catch (error) {
       return cashServiceResponse(c, error, 'Transaksi kas tidak dapat disimpan.');
     }
@@ -654,7 +655,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
   api.post('/cash-transactions/:id/reverse', (c) => {
     try {
       const result = reverseCashTransaction(db, c.req.param('id'), c.get('user').id);
-      return c.json(serializeCashTransaction(result.row), result.created ? 201 : 200);
+      return c.json(serializeCashTransaction(result.row, reversedTransactionId(db, result.row.id)), result.created ? 201 : 200);
     } catch (error) {
       return cashServiceResponse(c, error, 'Koreksi transaksi tidak dapat disimpan.');
     }
@@ -700,7 +701,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
         return c.json({ error: 'Foto nota harus berupa JPEG atau PNG yang valid.' }, 400);
       }
       const updated = updateReceipt(db, row, image, mime);
-      return c.json(serializeCashTransaction(updated ?? row));
+      return c.json(serializeCashTransaction(updated ?? row, reversedTransactionId(db, row.id)));
     } catch (error) {
       return cashServiceResponse(c, error, 'Foto nota tidak dapat disimpan.');
     }
