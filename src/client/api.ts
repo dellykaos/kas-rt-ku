@@ -59,6 +59,7 @@ export type PaymentEntry = {
   household_id: number;
   household_label: string;
   head_name: string;
+  wa_phone: string | null;
   paid_on: string;
   months_count: number;
   amount_sen: number;

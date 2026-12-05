@@ -1,0 +1,190 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+
+const baseUrl = 'http://127.0.0.1:4177';
+const passphrase = 'passphrase-e2e-fiktif';
+
+async function authenticate(page: Page) {
+  await page.goto('/');
+  const passphraseField = page.getByRole('textbox', { name: 'Passphrase' });
+  await expect(passphraseField).toBeVisible();
+  await passphraseField.fill(passphrase);
+  await page.locator('form button[type="submit"]').click();
+  await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
+}
+
+async function openPayments(page: Page) {
+  const paymentsResponse = page.waitForResponse((response) => response.url().endsWith('/api/payments') && response.ok());
+  await page.getByRole('button', { name: 'Pembayaran', exact: true }).click();
+  await paymentsResponse;
+  await expect(page.getByRole('heading', { name: 'Entri pembayaran' })).toBeVisible();
+}
+
+async function createHousehold(context: BrowserContext, overrides: Record<string, unknown>) {
+  const response = await context.request.post(`${baseUrl}/api/households`, {
+    data: {
+      house_number: 31,
+      house_letter: '',
+      head_name: 'Kepala Fiktif 31',
+      wa_phone: '081200000031',
+      billing_start_month: '2026-10',
+      opening_arrears_months: 0,
+      ...overrides
+    }
+  });
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return response.json() as Promise<{ id: number }>;
+}
+
+async function createPayment(context: BrowserContext, householdId: number, monthsCount = 2) {
+  const response = await context.request.post(`${baseUrl}/api/payments`, {
+    data: {
+      household_id: householdId,
+      paid_on: '2026-12-01',
+      months_count: monthsCount,
+      method: 'transfer',
+      account_id: 'bca'
+    }
+  });
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return response.json() as Promise<{ id: number }>;
+}
+
+async function interceptWaMe(context: BrowserContext, events: string[]) {
+  await context.route('https://wa.me/**', async (route) => {
+    events.push(`wa:${route.request().url()}`);
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: '<html><body>WA fiktif untuk tes</body></html>'
+    });
+  });
+}
+
+test('mobile + keyboard: Kirim bukti mencatat kind bukti, membuka wa.me, dan tidak mengubah last_reminded_at', async ({ page, context }) => {
+  await authenticate(page);
+  const household = await createHousehold(context, {
+    house_number: 31,
+    head_name: 'Kepala Fiktif 31',
+    wa_phone: '0812-3456 7890'
+  });
+  const noWaHousehold = await createHousehold(context, {
+    house_number: 32,
+    head_name: 'Kepala Fiktif 32',
+    wa_phone: null
+  });
+  const reversedHousehold = await createHousehold(context, {
+    house_number: 34,
+    head_name: 'Kepala Fiktif 34',
+    wa_phone: '081200000034'
+  });
+
+  const seededReminder = await context.request.post(`${baseUrl}/api/households/${household.id}/reminders`, {
+    data: { kind: 'reminder', message: 'Pengingat fiktif sebelumnya' }
+  });
+  expect(seededReminder.ok()).toBeTruthy();
+  const seededReminderBody = await seededReminder.json() as { created_at: string };
+
+  await createPayment(context, household.id);
+  await createPayment(context, noWaHousehold.id);
+  const reversedPayment = await createPayment(context, reversedHousehold.id, 1);
+  const reversal = await context.request.post(`${baseUrl}/api/payments/${reversedPayment.id}/reversal`);
+  expect(reversal.ok()).toBeTruthy();
+
+  const interactionEvents: string[] = [];
+  let postedBody: { kind?: string; message?: string } = {};
+  await context.route('**/api/households/*/reminders', async (route) => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as { kind?: string; message?: string };
+      if (body.kind === 'bukti') {
+        interactionEvents.push('log');
+        postedBody = body;
+      }
+    }
+    await route.continue();
+  });
+  await interceptWaMe(context, interactionEvents);
+  await openPayments(page);
+
+  const receiptCard = page.locator('.payment-card', { hasText: 'Kepala Fiktif 31' }).first();
+  const receiptButton = receiptCard.getByRole('button', { name: 'Kirim bukti' });
+  await expect(receiptButton).toBeVisible();
+  await expect(receiptButton).toBeEnabled();
+  await receiptButton.focus();
+  await expect(receiptButton).toBeFocused();
+
+  const popupPromise = page.waitForEvent('popup');
+  const logResponsePromise = page.waitForResponse((response) => response.url().includes(`/api/households/${household.id}/reminders`) && response.status() === 201);
+  await page.keyboard.press('Enter');
+
+  const [popup, logResponse] = await Promise.all([popupPromise, logResponsePromise]);
+  expect(logResponse.ok()).toBeTruthy();
+  await popup.waitForURL('https://wa.me/**');
+  expect(postedBody.kind).toBe('bukti');
+  expect(popup.url()).toContain('https://wa.me/6281234567890?text=');
+  const waEventIndex = interactionEvents.findIndex((event) => event.startsWith('wa:https://wa.me/'));
+  expect(waEventIndex).toBeGreaterThan(-1);
+  expect(interactionEvents.indexOf('log')).toBeGreaterThan(-1);
+  expect(interactionEvents.indexOf('log')).toBeLessThan(waEventIndex);
+  const waUrl = new URL(interactionEvents[waEventIndex].slice(3));
+  const waMessage = waUrl.searchParams.get('text') ?? '';
+  expect(waMessage).toBe(postedBody.message);
+  expect(waMessage).toContain('Kepala Fiktif 31');
+  expect(waMessage).toContain('Oktober 2026, Desember 2026');
+  expect(waMessage).toContain('Rp400.000');
+  expect(waMessage).not.toContain('rekening');
+  await popup.close();
+
+  const noWaCard = page.locator('.payment-card', { hasText: 'Kepala Fiktif 32' }).first();
+  await expect(noWaCard).toBeVisible();
+  await expect(noWaCard.getByRole('button', { name: 'Kirim bukti' })).toHaveCount(0);
+  const reversedCards = page.locator('.payment-card', { hasText: 'Kepala Fiktif 34' });
+  await expect(reversedCards).toHaveCount(2);
+  await expect(reversedCards.getByRole('button', { name: 'Kirim bukti' })).toHaveCount(0);
+
+  const remindersResponse = await context.request.get(`${baseUrl}/api/reminders?date=2026-12-01`);
+  expect(remindersResponse.ok()).toBeTruthy();
+  const reminders = await remindersResponse.json() as {
+    households: Array<{ household_id: number; last_reminded_at: string | null }>;
+  };
+  const reminderRow = reminders.households.find((row) => row.household_id === household.id);
+  expect(reminderRow?.last_reminded_at).toBe(seededReminderBody.created_at);
+
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test('WA tetap terbuka dan catatan tampil saat logging bukti gagal', async ({ page, context }) => {
+  await authenticate(page);
+  const household = await createHousehold(context, {
+    house_number: 33,
+    head_name: 'Kepala Fiktif 33',
+    wa_phone: '081200000033'
+  });
+  await createPayment(context, household.id);
+
+  const interactionEvents: string[] = [];
+  await context.route('**/api/households/*/reminders', async (route) => {
+    if (route.request().method() === 'POST') {
+      interactionEvents.push('log-failed');
+    }
+    await route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Kegagalan log fiktif' })
+    });
+  });
+  await interceptWaMe(context, interactionEvents);
+  await openPayments(page);
+
+  const card = page.locator('.payment-card', { hasText: 'Kepala Fiktif 33' }).first();
+  const popupPromise = page.waitForEvent('popup');
+  await card.getByRole('button', { name: 'Kirim bukti' }).click();
+
+  const popup = await popupPromise;
+  await popup.waitForURL('https://wa.me/**');
+  expect(interactionEvents.indexOf('log-failed')).toBeGreaterThan(-1);
+  expect(interactionEvents.findIndex((event) => event.startsWith('wa:https://wa.me/'))).toBeGreaterThan(interactionEvents.indexOf('log-failed'));
+  await popup.close();
+
+  await expect(card.getByText('Catatan bukti bayar gagal disimpan, tetapi WhatsApp tetap dibuka.')).toBeVisible();
+});
