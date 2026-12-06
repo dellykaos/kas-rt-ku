@@ -1,9 +1,9 @@
-import { and, asc, eq, gte, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import type { AppDatabase } from './db/index.js';
 import { accounts, cashBookSettings, cashTransactions, expenseCategories, payments, settings } from './db/schema.js';
 import { bookMonth, isValidMonth } from '../shared/domain.js';
 import { calculateCashLedger, cashBookPeriod } from '../shared/cash-ledger.js';
-import { isSafeIntegerSen, type CashTransactionInput } from '../shared/cash-transaction.js';
+import { isBalanceCorrectionDescription, isSafeIntegerSen, type CashTransactionInput } from '../shared/cash-transaction.js';
 
 export class CashServiceError extends Error {
   constructor(
@@ -198,11 +198,22 @@ export function createCashTransaction(db: AppDatabase, input: CashTransactionInp
       throw new CashServiceError('Akun tujuan transfer tidak ditemukan.', 400);
     }
   }
+  let categoryName = '';
   if (input.categoryId !== null) {
     const category = db.select().from(expenseCategories).where(eq(expenseCategories.id, input.categoryId)).get();
     if (!category) {
       throw new CashServiceError('Kategori pengeluaran tidak ditemukan.', 400);
     }
+    categoryName = category.name;
+  }
+  const usesBalanceCorrectionMarker = input.kind === 'expense'
+    ? categoryName.localeCompare('Koreksi saldo', 'id-ID', { sensitivity: 'accent' }) === 0
+    : isBalanceCorrectionDescription(input.kind, input.description);
+  if (usesBalanceCorrectionMarker && !input.isBalanceCorrection) {
+    throw new CashServiceError('Penanda Koreksi saldo hanya boleh dibuat lewat alur Koreksi saldo.', 422);
+  }
+  if (usesBalanceCorrectionMarker && input.txDate !== jakartaDateString(new Date())) {
+    throw new CashServiceError('Koreksi saldo harus bertanggal hari ini.', 422);
   }
 
   try {
@@ -328,6 +339,25 @@ export function reversedTransactionId(db: AppDatabase, transactionId: number): n
     .get()?.id ?? null;
 }
 
+export function reversedTransactionIds(db: AppDatabase, transactionIds: number[]): Map<number, number> {
+  if (transactionIds.length === 0) {
+    return new Map();
+  }
+  const rows = db.select({
+    id: cashTransactions.id,
+    reversesTxId: cashTransactions.reversesTxId
+  }).from(cashTransactions)
+    .where(inArray(cashTransactions.reversesTxId, transactionIds))
+    .all();
+  const result = new Map<number, number>();
+  for (const row of rows) {
+    if (row.reversesTxId !== null) {
+      result.set(row.reversesTxId, row.id);
+    }
+  }
+  return result;
+}
+
 export function serializeCashTransaction(row: CashTransactionMetaRow, reversedByTxId: number | null = null) {
   return {
     id: row.id,
@@ -379,8 +409,11 @@ export function getCashBook(db: AppDatabase, month: string, asOfDate?: string) {
   });
 }
 
-export function updateReceipt(db: AppDatabase, row: Pick<CashTransactionRow, 'id'>, image: Buffer, mime: string) {
+export function updateReceipt(db: AppDatabase, row: Pick<CashTransactionRow, 'id' | 'kind'>, image: Buffer, mime: string) {
   requireConfirmedCashOpening(db);
+  if (row.kind !== 'expense') {
+    throw new CashServiceError('Foto nota hanya dapat dilampirkan pada pengeluaran.', 400);
+  }
   db.update(cashTransactions).set({
     receiptImage: image,
     receiptMime: mime

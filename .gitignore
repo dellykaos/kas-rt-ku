@@ -13,4 +13,5 @@ backups/
 kasrt-backup-*.tar.gz
 kasrt-pre-restore-*.tar.gz
 test-results/
+e2e/.auth/
 playwright-report/
