@@ -1644,6 +1644,32 @@ select:focus-visible {
   align-content: start;
 }
 
+.summary-quick-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.summary-quick-actions button {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 10px 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.summary-quick-actions button:hover {
+  background: var(--wash);
+}
+
+.summary-quick-actions button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
 .summary-cash-panel .summary-panel-header {
   display: flex;
   flex-wrap: wrap;
@@ -1973,6 +1999,20 @@ select:focus-visible {
 @media (min-width: 1152px) {
   .summary-layout {
     grid-template-columns: minmax(0, 73fr) minmax(0, 27fr);
+  }
+
+  .summary-main {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .summary-side {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  .summary-layout > .summary-secondary-grid {
+    grid-column: 1;
   }
 
   .summary-cash-body {

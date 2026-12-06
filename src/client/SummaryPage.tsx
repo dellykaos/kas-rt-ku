@@ -352,6 +352,68 @@ export default function SummaryPage({
                 </article>
               </div>
 
+            </div>
+          )}
+        </div>
+
+        {!cashLoading && !cashError && cash?.status === 'ready' && (
+          <div className="summary-side">
+            <div className="summary-account-cards">
+              {cash.accounts.map((account) => (
+                <article
+                  key={account.accountId}
+                  className={account.accountId === 'bca' ? 'summary-account-card bca' : 'summary-account-card'}
+                  aria-label={`${account.label} ${formatRupiah(account.closingBalanceSen)}`}
+                >
+                  <span className="summary-account-label">{account.label}</span>
+                  <strong className="summary-account-balance">{formatRupiah(account.closingBalanceSen)}</strong>
+                  <span className="summary-account-meta">Saldo awal {formatRupiah(account.openingBalanceSen)}</span>
+                </article>
+              ))}
+            </div>
+
+            <div className="summary-quick-actions" role="group" aria-label="Aksi cepat">
+              <button type="button" onClick={onOpenPayments}>Catat pembayaran</button>
+              <button type="button" onClick={onOpenArrears}>Tagihan</button>
+              <button type="button" onClick={() => onOpenCash(cash.period.month)}>Buku kas</button>
+            </div>
+
+            <article className="summary-panel summary-recent-panel" aria-labelledby="summary-recent-title">
+              <header className="summary-panel-header">
+                <div>
+                  <h2 id="summary-recent-title">Transaksi terakhir</h2>
+                  <p>Maksimal enam entri kas terbaru periode ini</p>
+                </div>
+              </header>
+              {cash.recentTransactions.length === 0 ? (
+                <div className="summary-empty-copy compact">
+                  <strong>Belum ada transaksi</strong>
+                  <p>Belum ada transaksi pada periode ini.</p>
+                </div>
+              ) : (
+                <ol className="summary-recent-list">
+                  {cash.recentTransactions.map((entry) => (
+                    <li key={entry.id}>
+                      <div className="summary-recent-row">
+                        <span className="summary-recent-description">{entry.safeDescription}</span>
+                        <strong className="summary-recent-amount">{signedRupiah(entry.amountSen)}</strong>
+                      </div>
+                      <div className="summary-recent-meta">
+                        <span>{formatDateShort(entry.date)}</span>
+                        <span>{entry.accountIds.map((id) => id === 'bca' ? 'Rekening BCA' : 'Cash').join(' → ')}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              )}
+              <button className="summary-text-action" type="button" onClick={() => onOpenCash(cash.period.month)}>
+                Lihat buku kas <span aria-hidden="true">›</span>
+              </button>
+            </article>
+          </div>
+        )}
+
+        {!loading && !error && result && result.household_count > 0 && (
               <div className="summary-secondary-grid">
                 {!cashLoading && !cashError && cash?.status === 'ready' && (
                   <article className="summary-panel summary-expense-panel" aria-labelledby="summary-expense-title">
@@ -441,59 +503,6 @@ export default function SummaryPage({
                   )}
                 </article>
               </div>
-            </div>
-          )}
-        </div>
-
-        {!cashLoading && !cashError && cash?.status === 'ready' && (
-          <div className="summary-side">
-            <div className="summary-account-cards">
-              {cash.accounts.map((account) => (
-                <article
-                  key={account.accountId}
-                  className={account.accountId === 'bca' ? 'summary-account-card bca' : 'summary-account-card'}
-                  aria-label={`${account.label} ${formatRupiah(account.closingBalanceSen)}`}
-                >
-                  <span className="summary-account-label">{account.label}</span>
-                  <strong className="summary-account-balance">{formatRupiah(account.closingBalanceSen)}</strong>
-                  <span className="summary-account-meta">Saldo awal {formatRupiah(account.openingBalanceSen)}</span>
-                </article>
-              ))}
-            </div>
-
-            <article className="summary-panel summary-recent-panel" aria-labelledby="summary-recent-title">
-              <header className="summary-panel-header">
-                <div>
-                  <h2 id="summary-recent-title">Transaksi terakhir</h2>
-                  <p>Maksimal enam entri kas terbaru periode ini</p>
-                </div>
-              </header>
-              {cash.recentTransactions.length === 0 ? (
-                <div className="summary-empty-copy compact">
-                  <strong>Belum ada transaksi</strong>
-                  <p>Belum ada transaksi pada periode ini.</p>
-                </div>
-              ) : (
-                <ol className="summary-recent-list">
-                  {cash.recentTransactions.map((entry) => (
-                    <li key={entry.id}>
-                      <div className="summary-recent-row">
-                        <span className="summary-recent-description">{entry.safeDescription}</span>
-                        <strong className="summary-recent-amount">{signedRupiah(entry.amountSen)}</strong>
-                      </div>
-                      <div className="summary-recent-meta">
-                        <span>{formatDateShort(entry.date)}</span>
-                        <span>{entry.accountIds.map((id) => id === 'bca' ? 'Rekening BCA' : 'Cash').join(' → ')}</span>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              )}
-              <button className="summary-text-action" type="button" onClick={() => onOpenCash(cash.period.month)}>
-                Lihat buku kas <span aria-hidden="true">›</span>
-              </button>
-            </article>
-          </div>
         )}
       </div>
     </section>

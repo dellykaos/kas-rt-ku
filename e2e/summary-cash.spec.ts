@@ -130,3 +130,55 @@ test('CTA Lihat buku kas membuka halaman Kas periode sama', async ({ page, conte
   await page.getByRole('button', { name: 'Lihat buku kas' }).first().click();
   await expect(page.getByRole('heading', { name: 'Transaksi kas dua akun' })).toBeVisible();
 });
+
+test('aksi cepat berpindah halaman dan urutan modul mobile sesuai handoff', async ({ page, context }) => {
+  await ensureCashOpening(context);
+  await seedCashTransactions(context);
+  await authenticate(page);
+
+  await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
+
+  const quickActions = page.locator('.summary-quick-actions');
+  await expect(quickActions.getByRole('button', { name: 'Catat pembayaran', exact: true })).toBeVisible();
+  await expect(quickActions.getByRole('button', { name: 'Tagihan', exact: true })).toBeVisible();
+  await expect(quickActions.getByRole('button', { name: 'Buku kas', exact: true })).toBeVisible();
+
+  await quickActions.getByRole('button', { name: 'Catat pembayaran', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Entri pembayaran' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Ringkasan', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
+  await quickActions.getByRole('button', { name: 'Tagihan', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Siapa yang perlu diingatkan lebih dulu?' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Ringkasan', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
+  await quickActions.getByRole('button', { name: 'Buku kas', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Transaksi kas dua akun' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Ringkasan', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
+
+  const order = await page.evaluate(() => {
+    const yOf = (el: Element | null) => (el ? el.getBoundingClientRect().top + window.scrollY : null);
+    const heading = (text: string) =>
+      Array.from(document.querySelectorAll('h2')).find((el) => el.textContent?.trim() === text) ?? null;
+    return {
+      accounts: yOf(document.querySelector('.summary-account-cards')),
+      recent: yOf(heading('Transaksi terakhir')),
+      expenses: yOf(heading('Rincian pengeluaran')),
+      coverage: yOf(heading('Cakupan iuran')),
+      arrears: yOf(heading('Tunggakan terbesar'))
+    };
+  });
+
+  expect(order.accounts).not.toBeNull();
+  expect(order.recent).not.toBeNull();
+  expect(order.expenses).not.toBeNull();
+  expect(order.coverage).not.toBeNull();
+  expect(order.arrears).not.toBeNull();
+  expect(order.accounts!).toBeLessThan(order.recent!);
+  expect(order.recent!).toBeLessThan(order.expenses!);
+  expect(order.expenses!).toBeLessThan(order.coverage!);
+  expect(order.coverage!).toBeLessThan(order.arrears!);
+});
