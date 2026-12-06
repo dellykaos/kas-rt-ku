@@ -198,6 +198,66 @@ export type Settings = {
   wa_reminder_template: string;
 };
 
+
+export type CashOpeningBalance = {
+  accountId: string;
+  openingBalanceSen: number;
+};
+
+export type CashOpeningResponse = {
+  status: 'unconfigured' | 'confirmed';
+  month: string | null;
+  balances: CashOpeningBalance[];
+  confirmedAt: string | null;
+};
+
+export type ExpenseCategory = {
+  id: number;
+  name: string;
+};
+
+export type CashTransactionEntry = {
+  id: number;
+  txDate: string;
+  accountId: string;
+  kind: 'expense' | 'other_income' | 'transfer';
+  categoryId: number | null;
+  description: string;
+  amountSen: number;
+  transferToAccountId: string | null;
+  entryKind: 'normal' | 'reversal';
+  reversesTxId: number | null;
+  reversedByTxId: number | null;
+  recordedBy: number;
+  createdAt: string;
+  hasReceipt: boolean;
+};
+
+export type CashBookAccount = {
+  accountId: string;
+  openingBalanceSen: number;
+  incomeSen: number;
+  expenseSen: number;
+  transferInSen: number;
+  transferOutSen: number;
+  closingBalanceSen: number;
+};
+
+export type CashBookResponse =
+  | { status: 'unconfigured'; month: string }
+  | { status: 'before_opening'; month: string; openingMonth: string; message: string }
+  | {
+      status: 'confirmed';
+      month: string;
+      startDate: string;
+      endDate: string;
+      accounts: CashBookAccount[];
+      totalOpeningBalanceSen: number;
+      totalIncomeSen: number;
+      totalExpenseSen: number;
+      totalClosingBalanceSen: number;
+    };
+
 export class ApiError extends Error {
   status: number;
 
@@ -223,4 +283,21 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(response.status, message);
   }
   return body as T;
+}
+
+export async function uploadCashTransactionReceipt(transactionId: number, receipt: Blob): Promise<CashTransactionEntry> {
+  const formData = new FormData();
+  formData.append('receipt', receipt, 'nota.jpg');
+  const response = await fetch(`/api/cash-transactions/${transactionId}/receipt`, {
+    method: 'POST',
+    body: formData
+  });
+  const body: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
+      ? body.error
+      : 'Foto nota tidak dapat diunggah.';
+    throw new ApiError(response.status, message);
+  }
+  return body as CashTransactionEntry;
 }
