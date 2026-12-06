@@ -975,10 +975,104 @@ describe('reminders API', () => {
     ]);
     expect(row.message).toContain('- iuran Oktober 2026 sebesar Rp200.000');
     expect(row.message).toContain('- iuran November 2026 sebesar Rp200.000');
-    expect(row.message).toContain('Tagihan berjalan: iuran Desember Rp200.000, jatuh tempo 5 Des 2026');
+    expect(row.message).toContain('Tagihan berjalan: iuran Desember 2026 Rp200.000, jatuh tempo 5 Des 2026');
     expect(row.message).toContain('Total tagihan Rp600.000');
     expect(row.message).toContain('transfer Rp600.061');
     expect(row.wa_url).toBe(`https://wa.me/6281234567890?text=${encodeURIComponent(row.message)}`);
+
+    close();
+  });
+
+  it('menyajikan tahun pada tagihan berjalan dan batas transfer sesuai status siklus lintas tahun', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    await setBcaSettings(app, cookie);
+    await createHouseholdForPayment(app, cookie, {
+      billing_start_month: '2026-11'
+    });
+
+    const opened = await app.request('/api/reminders?date=2026-12-26', { headers: { cookie } });
+    expect(opened.status).toBe(200);
+    const openedRow = (await opened.json()).households[0];
+    expect(openedRow.arrears).toEqual([
+      { month: '2026-11', amount_sen: 20_000_000, is_opening_arrears: false },
+      { month: '2026-12', amount_sen: 20_000_000, is_opening_arrears: false }
+    ]);
+    expect(openedRow.running).toEqual({ month: '2027-01', amount_sen: 20_000_000 });
+    expect(openedRow.total_amount_sen).toBe(60_000_000);
+    expect(openedRow.transfer_amount_sen).toBe(60_006_100);
+    expect(openedRow.message).toContain('- iuran November 2026 sebesar Rp200.000');
+    expect(openedRow.message).toContain('- iuran Desember 2026 sebesar Rp200.000');
+    expect(openedRow.message).toContain('Tagihan berjalan: iuran Januari 2027 Rp200.000, jatuh tempo 5 Jan 2027');
+    expect(openedRow.message).toContain('a.n. Bendahara Fiktif paling lambat 5 Jan 2027.');
+
+    const dueDay = await app.request('/api/reminders?date=2027-01-05', { headers: { cookie } });
+    expect(dueDay.status).toBe(200);
+    const dueDayRow = (await dueDay.json()).households[0];
+    expect(dueDayRow.running).toEqual({ month: '2027-01', amount_sen: 20_000_000 });
+    expect(dueDayRow.message).toContain('a.n. Bendahara Fiktif paling lambat 5 Jan 2027.');
+
+    const passed = await app.request('/api/reminders?date=2027-01-10', { headers: { cookie } });
+    expect(passed.status).toBe(200);
+    const passedRow = (await passed.json()).households[0];
+    expect(passedRow.arrears).toEqual([
+      { month: '2026-11', amount_sen: 20_000_000, is_opening_arrears: false },
+      { month: '2026-12', amount_sen: 20_000_000, is_opening_arrears: false },
+      { month: '2027-01', amount_sen: 20_000_000, is_opening_arrears: false }
+    ]);
+    expect(passedRow.running).toBeNull();
+    expect(passedRow.total_amount_sen).toBe(60_000_000);
+    expect(passedRow.transfer_amount_sen).toBe(60_006_100);
+    expect(passedRow.message).toContain('a.n. Bendahara Fiktif untuk melunasi tunggakan.');
+    expect(passedRow.message).not.toContain('sebelum 5 Jan 2027');
+    expect(passedRow.message).not.toContain('paling lambat 5 Jan 2027');
+    expect(passedRow.message).not.toContain('5 Jan 2027');
+
+    close();
+  });
+
+  it('mempertahankan render jatuh_tempo pada template kustom saat siklus due_passed', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    await createHouseholdForPayment(app, cookie, {
+      billing_start_month: '2026-11'
+    });
+    const settingsResponse = await app.request('/api/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ wa_reminder_template: 'Batas sebelum {jatuh_tempo}' })
+    });
+    expect(settingsResponse.status).toBe(200);
+
+    const response = await app.request('/api/reminders?date=2027-01-10', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const row = (await response.json()).households[0];
+    expect(row.message).toBe('Batas sebelum 5 Jan 2027');
+
+    close();
+  });
+
+  it('mengurutkan kavling seri secara natural dan tetap mendahulukan tunggakan lebih besar', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    for (const household of [
+      { house_number: 10, house_letter: '', billing_start_month: '2026-11' },
+      { house_number: 2, house_letter: '', billing_start_month: '2026-11' },
+      { house_number: 6, house_letter: 'A', billing_start_month: '2026-11' },
+      { house_number: 6, house_letter: '', billing_start_month: '2026-11' },
+      { house_number: 20, house_letter: '', billing_start_month: '2026-10' }
+    ]) {
+      await createHouseholdForPayment(app, cookie, household);
+    }
+
+    const response = await app.request('/api/reminders?date=2026-12-01', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    const rows = (await response.json()).households;
+    expect(rows.map((row: { household_label: string }) => row.household_label)).toEqual(['20', '2', '6', '6A', '10']);
+    expect(rows[0].arrears).toHaveLength(2);
+    for (const row of rows.slice(1)) {
+      expect(row.arrears).toHaveLength(1);
+    }
 
     close();
   });
@@ -1006,7 +1100,7 @@ describe('reminders API', () => {
     expect(body.households).toHaveLength(1);
     expect(body.households[0].arrears).toEqual([]);
     expect(body.households[0].running).toEqual({ month: '2026-12', amount_sen: 20_000_000 });
-    expect(body.households[0].message).toContain('iuran Desember Rp200.000, jatuh tempo 5 Des 2026');
+    expect(body.households[0].message).toContain('iuran Desember 2026 Rp200.000, jatuh tempo 5 Des 2026');
     expect(body.households[0].message).not.toContain('Tunggakan:');
 
     close();
@@ -1102,7 +1196,7 @@ describe('reminders API', () => {
       total_amount_sen: 20_000_000,
       transfer_amount_sen: 20_010_000
     });
-    expect(body.households[0].message).toContain('iuran April Rp200.000');
+    expect(body.households[0].message).toContain('iuran April 2027 Rp200.000');
     expect(body.households[0].message).not.toContain('Tunggakan:');
 
     close();

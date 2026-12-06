@@ -51,6 +51,7 @@ export function reminderMessage(input: {
   bcaAccountName: string;
   uniqueCode: number;
   template: string;
+  cycleStatus: 'open' | 'due_passed';
 }): string {
   const totalSen = input.arrears.reduce((total, entry) => total + entry.amountSen, 0)
     + (input.running?.amountSen ?? 0);
@@ -64,7 +65,7 @@ export function reminderMessage(input: {
     ].join('\n'));
   }
   if (input.running) {
-    const runningLine = `iuran ${formatMonthNameOnly(input.running.month)} ${formatRupiah(input.running.amountSen)}, jatuh tempo ${formatDateShort(input.dueDate)}`;
+    const runningLine = `iuran ${formatMonthLong(input.running.month)} ${formatRupiah(input.running.amountSen)}, jatuh tempo ${formatDateShort(input.dueDate)}`;
     details.push(input.arrears.length > 0 ? `Tagihan berjalan: ${runningLine}` : runningLine);
   }
 
@@ -76,7 +77,10 @@ export function reminderMessage(input: {
     nominal_transfer: formatRupiah(transferSen),
     rekening: input.bcaAccountNo || '(rekening belum diisi di Pengaturan)',
     atas_nama: input.bcaAccountName,
-    jatuh_tempo: formatDateShort(input.dueDate)
+    jatuh_tempo: formatDateShort(input.dueDate),
+    batas_transfer: input.cycleStatus === 'open'
+      ? `paling lambat ${formatDateShort(input.dueDate)}`
+      : 'untuk melunasi tunggakan'
   };
 
   let rendered = input.template;
@@ -107,11 +111,6 @@ export function waUrl(phone: string | null, message: string): string | null {
 function formatMonthLong(month: string): string {
   const [year, monthNumber] = month.split('-').map(Number);
   return `${monthNamesLong[monthNumber - 1]} ${year}`;
-}
-
-function formatMonthNameOnly(month: string): string {
-  const monthNumber = Number(month.split('-')[1]);
-  return monthNamesLong[monthNumber - 1];
 }
 
 function formatDateShort(date: string): string {

@@ -130,6 +130,9 @@ test('mobile + keyboard: tombol Ingatkan membuka wa.me hasil render, menampilkan
   await page.getByRole('button', { name: 'Pengaturan' }).click();
   await expect(page.getByText(/Placeholder tersedia:/)).toBeVisible();
   await expect(page.locator('code', { hasText: '{nominal_transfer}' })).toBeVisible();
+  await expect(page.locator('code', { hasText: '{batas_transfer}' }).first()).toBeVisible();
+  await expect(page.locator('p.field-help').filter({ hasText: 'paling lambat [tanggal jatuh tempo]' })).toBeVisible();
+  await expect(page.locator('p.field-help').filter({ hasText: 'selalu berisi tanggal jatuh tempo siklus' })).toBeVisible();
 });
 
 test('peringatan kurang dari 7 hari tampil dulu dan WA tetap terbuka saat log gagal', async ({ page, context }) => {

@@ -8,7 +8,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { join } from 'node:path';
 import type { AppDatabase } from './db/index.js';
 import { accounts, bankImports, bankTxMatches, households, householdStatusChanges, paymentAllocations, payments, senderAliases, sessions, settings, users, waReminders } from './db/schema.js';
-import { allocatePayment, arrearsFor, billingCycleForDate, bookMonth, isValidDate, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
+import { allocatePayment, arrearsFor, billingCycleForDate, bookMonth, compareHouseholdLabels, isValidDate, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
 import { normalizeSenderName } from '../shared/bca.js';
 import { reminderMessage, waUrl } from '../shared/wa-reminder.js';
 import { validateCashTransactionInput } from '../shared/cash-transaction.js';
@@ -385,7 +385,8 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
           bcaAccountNo: settingsValues.bca_account_no,
           bcaAccountName: settingsValues.bca_account_name,
           uniqueCode: household.uniqueCode,
-          template: settingsValues.wa_reminder_template
+          template: settingsValues.wa_reminder_template,
+          cycleStatus: cycle.status
         });
         const lastRemindedAt = lastReminderAtFor(db, household.id);
         const warnedRecently = lastRemindedAt !== null
@@ -419,7 +420,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       const leftArrearsSen = left.arrears.reduce((total, entry) => total + entry.amount_sen, 0);
       const rightArrearsSen = right.arrears.reduce((total, entry) => total + entry.amount_sen, 0);
       return rightArrearsSen - leftArrearsSen
-        || (left.household_label < right.household_label ? -1 : left.household_label > right.household_label ? 1 : 0);
+        || compareHouseholdLabels(left.household_label, right.household_label);
     });
     const latestImport = db.select({ createdAt: bankImports.createdAt }).from(bankImports)
       .orderBy(desc(bankImports.createdAt), desc(bankImports.id))

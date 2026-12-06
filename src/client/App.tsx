@@ -257,7 +257,13 @@ function SettingsPage() {
             onChange={(event) => update('wa_reminder_template', event.target.value)}
           />
           <p className="field-help">
-            Placeholder tersedia: <code>{'{nama}'}</code>, <code>{'{kavling}'}</code>, <code>{'{rincian}'}</code>, <code>{'{total}'}</code>, <code>{'{nominal_transfer}'}</code>, <code>{'{rekening}'}</code>, <code>{'{atas_nama}'}</code>, dan <code>{'{jatuh_tempo}'}</code>. Placeholder lain dibiarkan apa adanya.
+            Placeholder tersedia: <code>{'{nama}'}</code>, <code>{'{kavling}'}</code>, <code>{'{rincian}'}</code>, <code>{'{total}'}</code>, <code>{'{nominal_transfer}'}</code>, <code>{'{rekening}'}</code>, <code>{'{atas_nama}'}</code>, <code>{'{jatuh_tempo}'}</code>, dan <code>{'{batas_transfer}'}</code>. Placeholder lain dibiarkan apa adanya.
+          </p>
+          <p className="field-help">
+            <code>{'{batas_transfer}'}</code> diisi “paling lambat [tanggal jatuh tempo]” hingga hari jatuh tempo, dan “untuk melunasi tunggakan” setelahnya. Gunakan tanpa kata “sebelum” di depannya.
+          </p>
+          <p className="field-help">
+            <code>{'{jatuh_tempo}'}</code> selalu berisi tanggal jatuh tempo siklus, termasuk jika tanggalnya sudah lewat.
           </p>
         </fieldset>
 

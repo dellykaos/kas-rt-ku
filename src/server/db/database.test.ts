@@ -71,29 +71,48 @@ describe('database foundation', () => {
   });
 
 
-  it('menimpa template WA lama yang belum diubah, tetapi mempertahankan template kustom', async () => {
-    const { mkdtempSync, rmSync } = await import('node:fs');
-    const { join } = await import('node:path');
-    const { tmpdir } = await import('node:os');
+  it('menaikkan template default lama dan legacy ke default baru, tetapi mempertahankan template kustom', () => {
     const directory = mkdtempSync(join(tmpdir(), 'kasrt-db-'));
     const dbPath = join(directory, 'kas-rt.db');
-    const oldTemplate = 'Assalamu’alaikum Bapak/Ibu, ini pengingat iuran kas RT bulan {bulan} sebesar {nominal}. Terima kasih.';
+    const legacyTemplate = 'Assalamu’alaikum Bapak/Ibu, ini pengingat iuran kas RT bulan {bulan} sebesar {nominal}. Terima kasih.';
+    const previousDefaultTemplate = [
+      "Assalamu'alaikum Bapak/Ibu {nama} (kavling {kavling}),",
+      '',
+      '{rincian}',
+      '',
+      'Total tagihan {total}. Mohon transfer {nominal_transfer} ke rekening BCA {rekening} a.n. {atas_nama} sebelum {jatuh_tempo}. Nominal transfer sengaja diberi kode unik agar mudah dicocokkan. Terima kasih.'
+    ].join('\n');
+    const newDefaultTemplate = [
+      "Assalamu'alaikum Bapak/Ibu {nama} (kavling {kavling}),",
+      '',
+      '{rincian}',
+      '',
+      'Total tagihan {total}. Mohon transfer {nominal_transfer} ke rekening BCA {rekening} a.n. {atas_nama} {batas_transfer}. Nominal transfer sengaja diberi kode unik agar mudah dicocokkan. Terima kasih.'
+    ].join('\n');
+    const templateValue = (database: ReturnType<typeof createDatabase>) => database.db.select().from(settings).all()
+      .find((row) => row.key === 'wa_reminder_template')?.value;
 
-    const first = createDatabase(dbPath);
-    first.db.update(settings).set({ value: oldTemplate }).where(eq(settings.key, 'wa_reminder_template')).run();
-    first.close();
-    const migrated = createDatabase(dbPath);
-    const upgraded = migrated.db.select().from(settings).all().find((row) => row.key === 'wa_reminder_template')?.value ?? '';
-    expect(upgraded).toContain('{rincian}');
-    expect(upgraded).not.toContain('{bulan}');
-    migrated.db.update(settings).set({ value: 'Template kustom fiktif {nama}' }).where(eq(settings.key, 'wa_reminder_template')).run();
-    migrated.close();
+    try {
+      const first = createDatabase(dbPath);
+      first.db.update(settings).set({ value: previousDefaultTemplate }).where(eq(settings.key, 'wa_reminder_template')).run();
+      first.close();
 
-    const reopened = createDatabase(dbPath);
-    const custom = reopened.db.select().from(settings).all().find((row) => row.key === 'wa_reminder_template')?.value;
-    expect(custom).toBe('Template kustom fiktif {nama}');
-    reopened.close();
-    rmSync(directory, { recursive: true, force: true });
+      const upgradedFromDefault = createDatabase(dbPath);
+      expect(templateValue(upgradedFromDefault)).toBe(newDefaultTemplate);
+      upgradedFromDefault.db.update(settings).set({ value: legacyTemplate }).where(eq(settings.key, 'wa_reminder_template')).run();
+      upgradedFromDefault.close();
+
+      const upgradedFromLegacy = createDatabase(dbPath);
+      expect(templateValue(upgradedFromLegacy)).toBe(newDefaultTemplate);
+      upgradedFromLegacy.db.update(settings).set({ value: 'Template kustom fiktif {nama}' }).where(eq(settings.key, 'wa_reminder_template')).run();
+      upgradedFromLegacy.close();
+
+      const reopened = createDatabase(dbPath);
+      expect(templateValue(reopened)).toBe('Template kustom fiktif {nama}');
+      reopened.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
 });

@@ -140,6 +140,16 @@ export function householdLabel(houseNumber: number, houseLetter: string): string
   return `${houseNumber}${houseLetter}`;
 }
 
+export function compareHouseholdLabels(left: string, right: string): number {
+  const leftMatch = /^(\d{1,2})([A-I]?)$/.exec(left);
+  const rightMatch = /^(\d{1,2})([A-I]?)$/.exec(right);
+  if (!leftMatch || !rightMatch) {
+    return left < right ? -1 : left > right ? 1 : 0;
+  }
+  return Number(leftMatch[1]) - Number(rightMatch[1])
+    || letterIndex(leftMatch[2]) - letterIndex(rightMatch[2]);
+}
+
 export function validateHouseholdInput(
   input: HouseholdInput,
   existingLabels: readonly string[],
