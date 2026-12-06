@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allocatePayment, arrearsFor, bookMonth, formatRupiah, parseHouseholdCsv, statusAt, uniqueCode, validateHouseholdInput, validateHouseNumber } from './domain.js';
+import { allocatePayment, arrearsFor, bookMonth, compareHouseholdLabels, formatRupiah, parseHouseholdCsv, statusAt, uniqueCode, validateHouseholdInput, validateHouseNumber } from './domain.js';
 
 describe('bookMonth', () => {
   it('memetakan tanggal 25 bulan sebelumnya sampai 24 bulan berjalan ke bulan buku berjalan', () => {
@@ -50,6 +50,12 @@ describe('validateHouseNumber', () => {
       ok: false,
       error: 'Huruf rumah hanya boleh A sampai I.'
     });
+  });
+});
+
+describe('compareHouseholdLabels', () => {
+  it('mengurutkan nomor rumah secara numerik lalu huruf kosong sebelum A sampai I', () => {
+    expect(['10', '6A', '2', '6', '6B'].sort(compareHouseholdLabels)).toEqual(['2', '6', '6A', '6B', '10']);
   });
 });
 

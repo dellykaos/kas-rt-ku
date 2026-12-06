@@ -6,7 +6,7 @@ const template = [
   '',
   '{rincian}',
   '',
-  'Total tagihan {total}. Mohon transfer {nominal_transfer} ke rekening BCA {rekening} a.n. {atas_nama} sebelum {jatuh_tempo}.'
+  'Total tagihan {total}. Mohon transfer {nominal_transfer} ke rekening BCA {rekening} a.n. {atas_nama} {batas_transfer}.'
 ].join('\n');
 
 describe('normalizeWaPhone', () => {
@@ -40,7 +40,8 @@ describe('reminderMessage', () => {
     bcaAccountNo: '1234567890',
     bcaAccountName: 'Bendahara Fiktif',
     uniqueCode: 61,
-    template
+    template,
+    cycleStatus: 'open' as const
   };
 
   it('memisahkan tunggakan dan tagihan berjalan lalu menghitung nominal unik', () => {
@@ -51,7 +52,7 @@ describe('reminderMessage', () => {
     expect(message).toContain('Tunggakan:');
     expect(message).toContain('- iuran Oktober 2026 sebesar Rp200.000');
     expect(message).toContain('- iuran November 2026 sebesar Rp200.000');
-    expect(message).toContain('Tagihan berjalan: iuran Desember Rp200.000, jatuh tempo 5 Des 2026');
+    expect(message).toContain('Tagihan berjalan: iuran Desember 2026 Rp200.000, jatuh tempo 5 Des 2026');
     expect(message).toContain('Total tagihan Rp600.000');
     expect(message).toContain('transfer Rp600.061');
     expect(message).toContain('BCA 1234567890');
@@ -62,9 +63,38 @@ describe('reminderMessage', () => {
     const message = reminderMessage({ ...input, arrears: [] });
 
     expect(message).not.toContain('Tunggakan:');
-    expect(message).toContain('iuran Desember Rp200.000, jatuh tempo 5 Des 2026');
+    expect(message).toContain('iuran Desember 2026 Rp200.000, jatuh tempo 5 Des 2026');
     expect(message).toContain('Total tagihan Rp200.000');
     expect(message).toContain('transfer Rp200.061');
+  });
+
+  it('mengisi batas transfer dengan tanggal jatuh tempo saat siklus open termasuk hari H', () => {
+    const message = reminderMessage(input);
+
+    expect(message).toContain('a.n. Bendahara Fiktif paling lambat 5 Des 2026.');
+    expect(message).not.toContain('a.n. Bendahara Fiktif sebelum 5 Des 2026.');
+  });
+
+  it('mengisi batas transfer tanpa tanggal lampau saat siklus due_passed', () => {
+    const message = reminderMessage({
+      ...input,
+      running: null,
+      cycleStatus: 'due_passed'
+    });
+
+    expect(message).toContain('a.n. Bendahara Fiktif untuk melunasi tunggakan.');
+    expect(message).not.toContain('paling lambat 5 Des 2026');
+    expect(message).not.toContain('sebelum 5 Des 2026');
+  });
+
+  it('tetap merender jatuh_tempo sebagai tanggal siklus pada template kustom saat due_passed', () => {
+    const message = reminderMessage({
+      ...input,
+      cycleStatus: 'due_passed',
+      template: 'Batas {jatuh_tempo}; {batas_transfer}'
+    });
+
+    expect(message).toBe('Batas 5 Des 2026; untuk melunasi tunggakan');
   });
 
   it('membiarkan placeholder tidak dikenal apa adanya dan memberi catatan rekening kosong', () => {
