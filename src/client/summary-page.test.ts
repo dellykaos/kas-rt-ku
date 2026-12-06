@@ -9,7 +9,7 @@ import {
   cashChartMaxSen,
   cashDayAriaLabel,
   expenseSharePercent,
-  filterArrearsRows,
+  filterHouseholdsByLabel,
   formatMonthLong,
   signedRupiah,
   summaryCoverageCaption,
@@ -17,7 +17,7 @@ import {
   summaryCoverageText,
   summaryRunningStatus
 } from './summary-page';
-import type { ArrearsRow, CashSummaryDaily } from './api';
+import type { CashSummaryDaily, Household } from './api';
 
 const baseSummary: DuesSummary = {
   date: '2026-12-04',
@@ -71,6 +71,7 @@ describe('SummaryPage server-rendered loading state', () => {
   it('mengumumkan loading tanpa menampilkan Rp0 palsu', () => {
     const html = renderToStaticMarkup(createElement(SummaryPage, {
       onOpenHouseholds: () => undefined,
+      onOpenHousehold: () => undefined,
       onOpenPayments: () => undefined,
       onOpenArrears: () => undefined,
       onOpenCash: () => undefined,
@@ -117,37 +118,29 @@ describe('cash summary helpers', () => {
   });
 });
 
-describe('filterArrearsRows', () => {
-  const rows: ArrearsRow[] = [
-    {
-      household_id: 1,
-      household_label: '12A',
-      head_name: 'KK Fiktif 1',
-      arrears: [],
-      arrears_months: 2,
-      total_amount_sen: 40_000_000,
-      running: null
-    },
-    {
-      household_id: 2,
-      household_label: '21',
-      head_name: 'KK Fiktif 2',
-      arrears: [],
-      arrears_months: 1,
-      total_amount_sen: 20_000_000,
-      running: null
-    }
-  ];
+describe('filterHouseholdsByLabel', () => {
+  const rows = [
+    { id: 1, label: '12A' },
+    { id: 2, label: '21' },
+    { id: 3, label: '12B' },
+    { id: 4, label: '12C' },
+    { id: 5, label: '12D' },
+    { id: 6, label: '12E' },
+    { id: 7, label: '12F' },
+    { id: 8, label: '12G' },
+    { id: 9, label: '12H' },
+    { id: 10, label: '12I' }
+  ] as unknown as Household[];
 
   it('mencocokkan nomor kavling sebagian tanpa mempedulikan kapital', () => {
-    expect(filterArrearsRows(rows, '12').map((row) => row.household_label)).toEqual(['12A']);
-    expect(filterArrearsRows(rows, 'a').map((row) => row.household_label)).toEqual(['12A']);
-    expect(filterArrearsRows(rows, '2').map((row) => row.household_label)).toEqual(['12A', '21']);
+    expect(filterHouseholdsByLabel(rows, '2').map((row) => row.label)).toContain('12A');
+    expect(filterHouseholdsByLabel(rows, 'a').map((row) => row.label)).toEqual(['12A']);
+    expect(filterHouseholdsByLabel(rows, '99')).toEqual([]);
   });
 
-  it('mengembalikan kosong untuk kueri kosong atau tanpa hasil', () => {
-    expect(filterArrearsRows(rows, '')).toEqual([]);
-    expect(filterArrearsRows(rows, '   ')).toEqual([]);
-    expect(filterArrearsRows(rows, '99')).toEqual([]);
+  it('membatasi hasil maksimal delapan baris dan kosong untuk kueri kosong', () => {
+    expect(filterHouseholdsByLabel(rows, '1').length).toBeLessThanOrEqual(8);
+    expect(filterHouseholdsByLabel(rows, '')).toEqual([]);
+    expect(filterHouseholdsByLabel(rows, '   ')).toEqual([]);
   });
 });

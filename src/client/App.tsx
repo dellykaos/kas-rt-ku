@@ -29,6 +29,7 @@ export default function App() {
   const [authState, setAuthState] = useState<AuthState>('loading');
   const [page, setPage] = useState<PageKey>('ringkasan');
   const [cashInitialMonth, setCashInitialMonth] = useState<string | undefined>(undefined);
+  const [householdFocusId, setHouseholdFocusId] = useState<number | undefined>(undefined);
 
   useEffect(() => {
     async function restoreAuth() {
@@ -80,6 +81,10 @@ export default function App() {
         {page === 'ringkasan' && (
           <SummaryPage
             onOpenHouseholds={() => setPage('rumah')}
+            onOpenHousehold={(householdId) => {
+              setHouseholdFocusId(householdId);
+              setPage('rumah');
+            }}
             onOpenPayments={() => setPage('pembayaran')}
             onOpenArrears={() => setPage('tunggakan')}
             onOpenCash={(month) => {
@@ -90,7 +95,7 @@ export default function App() {
             onOpenSettings={() => setPage('pengaturan')}
           />
         )}
-        {page === 'rumah' && <HouseholdsPage />}
+        {page === 'rumah' && <HouseholdsPage key={householdFocusId ?? 'all'} focusHouseholdId={householdFocusId} />}
         {page === 'pembayaran' && <PaymentsPage />}
         {page === 'kas' && <CashPage key={cashInitialMonth ?? 'current'} initialMonth={cashInitialMonth} onOpenSettings={() => setPage('pengaturan')} />}
         {page === 'laporan' && <ReportGatePage onOpenSettings={() => setPage('pengaturan')} />}

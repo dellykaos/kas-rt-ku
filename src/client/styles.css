@@ -551,6 +551,11 @@ select:focus-visible {
   background: #fffefa;
 }
 
+.household-card-focused {
+  outline: 3px solid var(--ink, #1a1a1a);
+  outline-offset: 2px;
+}
+
 .household-card > header {
   display: flex;
   justify-content: space-between;
@@ -1935,18 +1940,24 @@ select:focus-visible {
 }
 
 .summary-search-list li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 14px;
   border-bottom: 1px solid var(--summary-separator);
-  padding-bottom: 8px;
-  color: var(--summary-secondary);
 }
 
-.summary-search-list strong {
+.summary-search-result {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  padding: 8px 0;
   color: var(--summary-ink);
-  font-variant-numeric: tabular-nums;
+  background: transparent;
+  font-weight: 500;
+  text-align: left;
+}
+
+.summary-search-result:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 @media (min-width: 720px) {

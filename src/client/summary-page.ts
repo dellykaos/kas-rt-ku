@@ -1,4 +1,4 @@
-import type { ArrearsRow, CashSummaryDaily, DuesSummary } from './api';
+import type { CashSummaryDaily, DuesSummary, Household } from './api';
 import { formatRupiah } from '../shared/domain.js';
 
 export function formatMonthLong(month: string): string {
@@ -98,12 +98,14 @@ export function cashDayAriaLabel(bucket: CashSummaryDaily): string {
   return `${date}: masuk ${formatRupiah(bucket.incomeSen ?? 0)}, keluar ${formatRupiah(bucket.expenseSen ?? 0)}`;
 }
 
-export function filterArrearsRows(rows: ArrearsRow[], query: string): ArrearsRow[] {
+export function filterHouseholdsByLabel(households: Household[], query: string, maxResults = 8): Household[] {
   const normalized = query.trim().toLowerCase();
   if (normalized === '') {
     return [];
   }
-  return rows.filter((row) => row.household_label.toLowerCase().includes(normalized));
+  return households
+    .filter((row) => row.label.toLowerCase().includes(normalized))
+    .slice(0, maxResults);
 }
 
 export function expenseSharePercent(amountSen: number, totalSen: number): number {

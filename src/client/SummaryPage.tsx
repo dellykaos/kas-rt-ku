@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError, type ArrearsResponse, type ArrearsRow, type CashSummary, type DuesSummary, type Settings } from './api';
+import { api, ApiError, type CashSummary, type DuesSummary, type Household, type Settings } from './api';
 import {
   arrearsBarPercent,
   cashBarHeightPercent,
   cashChartMaxSen,
   cashDayAriaLabel,
   expenseSharePercent,
-  filterArrearsRows,
+  filterHouseholdsByLabel,
   formatDateLong,
   formatDateShort,
   formatMonthLong,
@@ -40,6 +40,7 @@ function cashErrorText(caught: unknown): string {
 
 export default function SummaryPage({
   onOpenHouseholds,
+  onOpenHousehold,
   onOpenPayments,
   onOpenArrears,
   onOpenCash,
@@ -47,6 +48,7 @@ export default function SummaryPage({
   onOpenSettings
 }: {
   onOpenHouseholds: () => void;
+  onOpenHousehold: (householdId: number) => void;
   onOpenPayments: () => void;
   onOpenArrears: () => void;
   onOpenCash: (month: string) => void;
@@ -68,8 +70,8 @@ export default function SummaryPage({
   const cashRequestSequence = useRef(0);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [arrearsRows, setArrearsRows] = useState<ArrearsRow[] | null>(null);
-  const arrearsRequestSequence = useRef(0);
+  const [householdRows, setHouseholdRows] = useState<Household[] | null>(null);
+  const householdRequestSequence = useRef(0);
 
   useEffect(() => {
     api<Settings>('/api/settings')
@@ -139,29 +141,29 @@ export default function SummaryPage({
   }, [cashMonth, date, cashReloadToken]);
 
   useEffect(() => {
-    const sequence = ++arrearsRequestSequence.current;
-    if (searchQuery.trim() === '' || !date) {
-      setArrearsRows(null);
+    const sequence = ++householdRequestSequence.current;
+    if (searchQuery.trim() === '') {
+      setHouseholdRows(null);
       return;
     }
-    void api<ArrearsResponse>(`/api/arrears?date=${encodeURIComponent(date)}`)
+    void api<Household[]>('/api/households')
       .then((response) => {
-        if (arrearsRequestSequence.current === sequence) {
-          setArrearsRows(response.households);
+        if (householdRequestSequence.current === sequence) {
+          setHouseholdRows(response);
         }
       })
       .catch(() => {
-        if (arrearsRequestSequence.current === sequence) {
-          setArrearsRows([]);
+        if (householdRequestSequence.current === sequence) {
+          setHouseholdRows([]);
         }
       });
-  }, [searchQuery, date]);
+  }, [searchQuery]);
 
   const hasHouseholds = (result?.household_count ?? 0) > 0;
   const largestArrearsSen = Math.max(0, ...(result?.top_arrears.map((row) => row.total_amount_sen) ?? [0]));
   const coverageWidth = result && result.billed_count > 0 ? Math.round(result.coverage_ratio * 100) : 0;
   const searchActive = searchQuery.trim() !== '';
-  const searchResults = searchActive && arrearsRows ? filterArrearsRows(arrearsRows, searchQuery) : [];
+  const searchResults = searchActive && householdRows ? filterHouseholdsByLabel(householdRows, searchQuery) : [];
 
   return (
     <section className="page-section summary-page" aria-labelledby="summary-title">
@@ -202,17 +204,17 @@ export default function SummaryPage({
       {searchActive && (
         <div className="summary-panel summary-search-panel" aria-live="polite">
           <h2>Hasil pencarian kavling</h2>
-          {arrearsRows === null ? (
-            <p className="summary-caption">Mencari tunggakan…</p>
+          {householdRows === null ? (
+            <p className="summary-caption">Mencari kavling…</p>
           ) : searchResults.length === 0 ? (
-            <p className="summary-caption">Tidak ada kavling menunggak yang cocok dengan “{searchQuery.trim()}”.</p>
+            <p className="summary-caption">Tidak ada kavling yang cocok dengan “{searchQuery.trim()}”.</p>
           ) : (
             <ol className="summary-search-list">
               {searchResults.map((row) => (
-                <li key={row.household_id}>
-                  <span>Kavling {row.household_label}</span>
-                  <span>{row.arrears_months} bulan</span>
-                  <strong>{formatRupiah(row.total_amount_sen)}</strong>
+                <li key={row.id}>
+                  <button type="button" className="summary-search-result" onClick={() => onOpenHousehold(row.id)}>
+                    Kavling {row.label}
+                  </button>
                 </li>
               ))}
             </ol>
@@ -376,7 +378,7 @@ export default function SummaryPage({
                               <span className="summary-expense-bar" aria-hidden="true">
                                 <span style={{ width: `${expenseSharePercent(row.amountSen, cash.totals.expenseSen)}%` }} />
                               </span>
-                              <span>{Math.round((row.amountSen / cash.totals.expenseSen) * 100)}%</span>
+                              <span>{cash.totals.expenseSen > 0 && row.amountSen > 0 ? `${Math.round((row.amountSen / cash.totals.expenseSen) * 100)}%` : '—'}</span>
                             </div>
                           </li>
                         ))}

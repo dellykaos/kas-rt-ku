@@ -104,9 +104,22 @@ test('modul kas tampil di Ringkasan dengan grafik, akun, transaksi, dan pencaria
 
   const search = page.getByLabel('Cari kavling');
   await search.fill('88');
-  await expect(page.locator('.summary-search-list').getByText('Kavling 88')).toBeVisible();
+  await expect(page.locator('.summary-search-list').getByRole('button', { name: 'Kavling 88' })).toBeVisible();
   await search.fill('99');
-  await expect(page.getByText(/Tidak ada kavling menunggak yang cocok/)).toBeVisible();
+  await expect(page.getByText(/Tidak ada kavling yang cocok/)).toBeVisible();
+});
+
+test('memilih hasil pencarian membuka Rumah dengan kavling tersorot', async ({ page }) => {
+  await authenticate(page);
+  await page.getByLabel('Cari kavling').fill('88');
+  const result = page.locator('.summary-search-list').getByRole('button', { name: 'Kavling 88' });
+  await expect(result).toBeVisible();
+  await result.click();
+
+  await expect(page.getByRole('heading', { name: 'Data kavling dan status penghunian' })).toBeVisible();
+  const focused = page.locator('.household-card-focused');
+  await expect(focused).toBeVisible();
+  await expect(focused).toContainText('88');
 });
 
 test('CTA Lihat buku kas membuka halaman Kas periode sama', async ({ page, context }) => {
