@@ -159,6 +159,7 @@ export default function CashOpeningSettings({ settings }: { settings: Settings }
             <div><dt>Saldo Cash</dt><dd>{formatRupiah(balanceFor('cash'))}</dd></div>
           </dl>
           <p className="field-help">Nominal saldo awal tidak dapat diedit. Bila perlu penyesuaian, catat lewat alur Koreksi saldo di halaman Kas agar perubahan berjejak.</p>
+          {error && <p className="form-error" role="alert">{error}</p>}
           {message && <p className="form-success" role="status">{message}</p>}
         </div>
       ) : (

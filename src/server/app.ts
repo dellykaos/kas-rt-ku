@@ -25,6 +25,7 @@ import {
   readReceiptImage,
   reverseCashTransaction,
   reversedTransactionId,
+  reversedTransactionIds,
   serializeCashTransaction,
   updateReceipt
 } from './cash-book.js';
@@ -633,7 +634,9 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       return c.json({ error: 'Bulan buku harus memakai format YYYY-MM.' }, 400);
     }
     try {
-      return c.json(listCashTransactions(db, month).map((row) => serializeCashTransaction(row, reversedTransactionId(db, row.id))));
+      const rows = listCashTransactions(db, month);
+      const reversalIds = reversedTransactionIds(db, rows.map((row) => row.id));
+      return c.json(rows.map((row) => serializeCashTransaction(row, reversalIds.get(row.id) ?? null)));
     } catch (error) {
       return cashServiceResponse(c, error, 'Transaksi kas tidak dapat dibaca.');
     }
