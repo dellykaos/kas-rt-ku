@@ -94,14 +94,14 @@ const emptyCorrectionForm: CorrectionForm = {
   note: ''
 };
 
-export default function CashPage({ onOpenSettings }: { onOpenSettings: () => void }) {
+export default function CashPage({ onOpenSettings, initialMonth }: { onOpenSettings: () => void; initialMonth?: string }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [opening, setOpening] = useState<CashOpeningResponse | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
   const [transactions, setTransactions] = useState<CashTransactionEntry[]>([]);
   const [cashBook, setCashBook] = useState<CashBookResponse | null>(null);
-  const [period, setPeriod] = useState(() => bookMonth(todayString()));
+  const [period, setPeriod] = useState(() => initialMonth && isValidMonth(initialMonth) ? initialMonth : bookMonth(todayString()));
   const [loading, setLoading] = useState(true);
   const [periodLoading, setPeriodLoading] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);

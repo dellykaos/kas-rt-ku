@@ -4,7 +4,7 @@ const baseUrl = 'http://127.0.0.1:4177';
 
 async function authenticate(page: Page) {
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
 }
 
 async function openPayments(page: Page) {

@@ -175,6 +175,7 @@ export type DuesSummary = {
   date: string;
   household_count: number;
   billed_month: string | null;
+  due_date: string | null;
   cycle_status: 'open' | 'due_passed' | 'no_cycle';
   billed_count: number;
   paid_count: number;
@@ -256,6 +257,55 @@ export type CashBookResponse =
       totalIncomeSen: number;
       totalExpenseSen: number;
       totalClosingBalanceSen: number;
+    };
+
+export type CashSummaryDaily = {
+  date: string;
+  state: 'observed' | 'not_yet';
+  incomeSen: number | null;
+  expenseSen: number | null;
+};
+
+export type CashSummaryTransaction = {
+  id: string;
+  date: string;
+  accountIds: string[];
+  kind: 'dues' | 'other_income' | 'expense' | 'transfer' | 'payment_reversal' | 'cash_reversal';
+  amountSen: number;
+  entryKind: 'normal' | 'reversal';
+  reversesId: string | null;
+  safeDescription: string;
+};
+
+export type CashSummaryAccount = {
+  accountId: string;
+  label: string;
+  openingBalanceSen: number;
+  incomeSen: number;
+  expenseSen: number;
+  transferNetSen: number;
+  closingBalanceSen: number;
+};
+
+export type CashSummary =
+  | { status: 'unconfigured'; openingMonth: null; message: string }
+  | { status: 'before_opening'; openingMonth: string; message: string }
+  | {
+      status: 'ready';
+      openingMonth: string;
+      period: { month: string; startDate: string; endDate: string };
+      asOfDate: string;
+      generatedAt: string;
+      totals: {
+        openingBalanceSen: number;
+        incomeSen: number;
+        expenseSen: number;
+        closingBalanceSen: number;
+      };
+      accounts: CashSummaryAccount[];
+      daily: CashSummaryDaily[];
+      expensesByCategory: Array<{ categoryId: number | null; label: string; amountSen: number }>;
+      recentTransactions: CashSummaryTransaction[];
     };
 
 export class ApiError extends Error {

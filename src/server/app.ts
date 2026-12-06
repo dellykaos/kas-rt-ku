@@ -12,6 +12,7 @@ import { allocatePayment, arrearsFor, billingCycleForDate, bookMonth, compareHou
 import { normalizeSenderName } from '../shared/bca.js';
 import { reminderMessage, waUrl } from '../shared/wa-reminder.js';
 import { validateCashTransactionInput } from '../shared/cash-transaction.js';
+import { getCashSummary } from './cash-summary.js';
 import {
   CashServiceError,
   confirmCashOpening,
@@ -288,7 +289,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
             effectiveMonth: row.effective_month
           })),
           asOfDate: date,
-          existingAllocations: allocationsForHousehold(db, household.id).map((row) => ({
+          existingAllocations: allocationsForHousehold(db, household.id, date).map((row) => ({
             billMonth: row.billMonth,
             amountSen: row.amountSen,
             isOpeningArrears: row.isOpeningArrears
@@ -556,6 +557,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
         date,
         household_count: householdRows.length,
         billed_month: hasCycle ? cycle.billedMonth : null,
+        due_date: hasCycle ? cycle.dueDate : null,
         cycle_status: hasCycle ? cycle.status : 'no_cycle',
         billed_count: billedCount,
         paid_count: paidCount,
@@ -568,6 +570,20 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       });
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'Ringkasan iuran tidak dapat dihitung.' }, 400);
+    }
+  });
+
+  api.get('/summary/cash', (c) => {
+    try {
+      const result = getCashSummary(db, {
+        month: c.req.query('month'),
+        asOfDate: c.req.query('asOfDate'),
+        now: now()
+      });
+      c.header('Cache-Control', 'no-store');
+      return c.json(result);
+    } catch (error) {
+      return cashServiceResponse(c, error, 'Ringkasan kas tidak dapat dihitung.');
     }
   });
 

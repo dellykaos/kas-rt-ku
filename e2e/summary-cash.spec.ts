@@ -1,0 +1,119 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+
+const baseUrl = 'http://127.0.0.1:4177';
+
+async function authenticate(page: Page) {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
+}
+
+function todayString(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function currentBookMonth(date: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  const result = new Date(year, month - 1, 1);
+  if (day > 24) {
+    result.setMonth(result.getMonth() + 1);
+  }
+  return `${result.getFullYear()}-${String(result.getMonth() + 1).padStart(2, '0')}`;
+}
+
+async function ensureCashOpening(context: BrowserContext) {
+  const response = await context.request.post(`${baseUrl}/api/cash-opening/confirm`, {
+    data: { month: '2026-01', balances: { bca: 1_000_000_000, cash: 50_000_000 } }
+  });
+  expect([201, 409], await response.text()).toContain(response.status());
+}
+
+async function seedCashTransactions(context: BrowserContext) {
+  const today = todayString();
+  const period = currentBookMonth(today);
+  const income = await context.request.post(`${baseUrl}/api/cash-transactions`, {
+    data: {
+      txDate: today,
+      kind: 'other_income',
+      accountId: 'bca',
+      description: 'pemasukan fiktif e2e',
+      amountSen: 15_000_000,
+      period,
+      idempotencyKey: `e2e-summary-income-${today}`
+    }
+  });
+  expect([200, 201], await income.text()).toContain(income.status());
+
+  const expense = await context.request.post(`${baseUrl}/api/cash-transactions`, {
+    data: {
+      txDate: today,
+      kind: 'expense',
+      accountId: 'cash',
+      categoryId: 4,
+      description: 'pengeluaran fiktif e2e',
+      amountSen: 5_000_000,
+      period,
+      idempotencyKey: `e2e-summary-expense-${today}`
+    }
+  });
+  expect([200, 201], await expense.text()).toContain(expense.status());
+}
+
+test('modul kas tampil di Ringkasan dengan grafik, akun, transaksi, dan pencarian kavling', async ({ page, context }) => {
+  await ensureCashOpening(context);
+  await seedCashTransactions(context);
+
+  const household = await context.request.post(`${baseUrl}/api/households`, {
+    data: {
+      house_number: 88,
+      house_letter: '',
+      head_name: 'Kepala Fiktif 88',
+      wa_phone: null,
+      billing_start_month: '2026-01',
+      opening_arrears_months: 2
+    }
+  });
+  expect([200, 201, 400], await household.text()).toContain(household.status());
+
+  await authenticate(page);
+
+  await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
+  await expect(page.getByText('Saldo awal', { exact: true })).toBeVisible();
+  await expect(page.getByText('Masuk', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Keluar', { exact: true }).first()).toBeVisible();
+
+  await expect(page.getByRole('heading', { name: 'Transaksi terakhir' })).toBeVisible();
+  await expect(page.getByText('Pemasukan lain').first()).toBeVisible();
+
+  await expect(page.getByLabel('Rekening BCA', { exact: false }).first()).toBeVisible();
+
+  const details = page.locator('.summary-chart-details summary');
+  await details.click();
+  await expect(page.locator('.summary-chart-details table')).toBeVisible();
+  await expect(page.locator('.summary-chart-details table').getByText('Belum terjadi').first()).toBeVisible();
+
+  const chartButtons = page.locator('.summary-chart-day');
+  expect(await chartButtons.count()).toBeGreaterThan(25);
+  await chartButtons.first().click();
+  await expect(page.locator('.summary-chart-selection')).toBeVisible();
+
+  await expect(page.getByRole('button', { name: 'Lihat buku kas' }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Laporan kas' }).first()).toBeVisible();
+
+  await expect(page.getByText(/Jatuh tempo/).first()).toBeVisible();
+
+  const search = page.getByLabel('Cari kavling');
+  await search.fill('88');
+  await expect(page.locator('.summary-search-list').getByText('Kavling 88')).toBeVisible();
+  await search.fill('99');
+  await expect(page.getByText(/Tidak ada kavling menunggak yang cocok/)).toBeVisible();
+});
+
+test('CTA Lihat buku kas membuka halaman Kas periode sama', async ({ page, context }) => {
+  await ensureCashOpening(context);
+  await authenticate(page);
+
+  await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
+  await page.getByRole('button', { name: 'Lihat buku kas' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Transaksi kas dua akun' })).toBeVisible();
+});

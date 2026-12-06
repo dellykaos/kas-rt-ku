@@ -28,6 +28,7 @@ const pages: Array<{ key: PageKey; label: ReactNode }> = [
 export default function App() {
   const [authState, setAuthState] = useState<AuthState>('loading');
   const [page, setPage] = useState<PageKey>('ringkasan');
+  const [cashInitialMonth, setCashInitialMonth] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     async function restoreAuth() {
@@ -81,11 +82,17 @@ export default function App() {
             onOpenHouseholds={() => setPage('rumah')}
             onOpenPayments={() => setPage('pembayaran')}
             onOpenArrears={() => setPage('tunggakan')}
+            onOpenCash={(month) => {
+              setCashInitialMonth(month);
+              setPage('kas');
+            }}
+            onOpenReport={() => setPage('laporan')}
+            onOpenSettings={() => setPage('pengaturan')}
           />
         )}
         {page === 'rumah' && <HouseholdsPage />}
         {page === 'pembayaran' && <PaymentsPage />}
-        {page === 'kas' && <CashPage onOpenSettings={() => setPage('pengaturan')} />}
+        {page === 'kas' && <CashPage key={cashInitialMonth ?? 'current'} initialMonth={cashInitialMonth} onOpenSettings={() => setPage('pengaturan')} />}
         {page === 'laporan' && <ReportGatePage onOpenSettings={() => setPage('pengaturan')} />}
         {page === 'impor' && <BankImportPage />}
         {page === 'tunggakan' && <ArrearsPage />}
