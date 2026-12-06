@@ -234,9 +234,10 @@ function SettingsPage() {
             inputMode="decimal"
             value={form.monthly_fee_rupiah}
             onChange={(event) => update('monthly_fee_rupiah', event.target.value)}
+            aria-describedby="monthly_fee_rupiah-help"
             required
           />
-          <p className="field-help">Gunakan format 200.000 atau 200.000,50. Nilai saat ini: {formatRupiah(settings.monthly_fee_sen)}</p>
+          <p className="field-help" id="monthly_fee_rupiah-help">Gunakan format 200.000 atau 200.000,50. Nilai saat ini: {formatRupiah(settings.monthly_fee_sen)}</p>
           <div className="field-grid two">
             <TextField label="Nomor rekening BCA" id="bca_account_no" value={form.bca_account_no} onChange={update} />
             <TextField label="Nama pemilik rekening" id="bca_account_name" value={form.bca_account_name} onChange={update} />
@@ -255,14 +256,15 @@ function SettingsPage() {
             rows={5}
             value={form.wa_reminder_template}
             onChange={(event) => update('wa_reminder_template', event.target.value)}
+            aria-describedby="wa_reminder_template-help-placeholders wa_reminder_template-help-batas wa_reminder_template-help-jatuh-tempo"
           />
-          <p className="field-help">
+          <p className="field-help" id="wa_reminder_template-help-placeholders">
             Placeholder tersedia: <code>{'{nama}'}</code>, <code>{'{kavling}'}</code>, <code>{'{rincian}'}</code>, <code>{'{total}'}</code>, <code>{'{nominal_transfer}'}</code>, <code>{'{rekening}'}</code>, <code>{'{atas_nama}'}</code>, <code>{'{jatuh_tempo}'}</code>, dan <code>{'{batas_transfer}'}</code>. Placeholder lain dibiarkan apa adanya.
           </p>
-          <p className="field-help">
+          <p className="field-help" id="wa_reminder_template-help-batas">
             <code>{'{batas_transfer}'}</code> diisi “paling lambat [tanggal jatuh tempo]” hingga hari jatuh tempo, dan “untuk melunasi tunggakan” setelahnya. Gunakan tanpa kata “sebelum” di depannya.
           </p>
-          <p className="field-help">
+          <p className="field-help" id="wa_reminder_template-help-jatuh-tempo">
             <code>{'{jatuh_tempo}'}</code> selalu berisi tanggal jatuh tempo siklus, termasuk jika tanggalnya sudah lewat.
           </p>
         </fieldset>
