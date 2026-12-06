@@ -1,3 +1,9 @@
+export type {
+  MonthlyReportAccountSection,
+  MonthlyReportResult,
+  MonthlyReportReady
+} from '../shared/monthly-report.js';
+
 
 export type HouseStatus = 'dihuni' | 'kosong' | 'disita';
 
