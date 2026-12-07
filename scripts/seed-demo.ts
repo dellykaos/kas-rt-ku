@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
+import { realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { createApi } from '../src/server/app.js';
@@ -89,16 +90,53 @@ export function parseSeedDemoArgs(args: readonly string[], env: EnvWithDbPath = 
 
 export function assertSafeSeedTarget(dbPath: string, env: EnvWithDbPath = process.env): void {
   const normalized = normalizePathForComparison(dbPath);
-  if (normalized === '/data/kas-rt.db' || normalized.endsWith('/data/kas-rt.db')) {
+  const lowercaseNormalized = normalized.toLowerCase();
+  if (lowercaseNormalized === '/data/kas-rt.db' || lowercaseNormalized.endsWith('/data/kas-rt.db')) {
     throw new Error('Seed demo menolak path production data/kas-rt.db walaupun --force diberikan.');
   }
-  if (env.DB_PATH && normalizePathForComparison(resolve(env.DB_PATH)) === normalized) {
-    throw new Error('Seed demo menolak path yang sama dengan DB_PATH walaupun --force diberikan.');
+  if (env.DB_PATH) {
+    const normalizedDbPath = normalizePathForComparison(resolve(env.DB_PATH));
+    if (
+      canonicalPathForComparison(normalizedDbPath) === canonicalPathForComparison(normalized) ||
+      isSameExistingFile(normalized, normalizedDbPath)
+    ) {
+      throw new Error('Seed demo menolak path yang sama dengan DB_PATH walaupun --force diberikan.');
+    }
   }
 }
 
 function normalizePathForComparison(path: string): string {
   return resolve(path).replace(/\\/g, '/');
+}
+
+function canonicalPathForComparison(path: string): string {
+  try {
+    return normalizePathForComparison(realpathSync(path));
+  } catch {
+    const parent = dirname(path);
+    try {
+      return normalizePathForComparison(join(realpathSync(parent), basename(path)));
+    } catch {
+      return normalizePathForComparison(path);
+    }
+  }
+}
+
+function isSameExistingFile(firstPath: string, secondPath: string): boolean {
+  const first = statIfExists(firstPath);
+  const second = statIfExists(secondPath);
+  return first !== undefined && second !== undefined && first.dev === second.dev && first.ino !== 0 && first.ino === second.ino;
+}
+
+function statIfExists(path: string): ReturnType<typeof statSync> | undefined {
+  try {
+    return statSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 type Api = ReturnType<typeof createApi>;

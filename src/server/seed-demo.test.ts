@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -31,6 +31,75 @@ function tempDbPath(name = 'demo.db') {
   return join(dir, name);
 }
 
+type TestDatabase = ReturnType<typeof createDatabase>['db'];
+
+function insertUserRow(db: TestDatabase): number {
+  return db.insert(users).values({
+    username: 'bendahara',
+    passphraseHash: 'hash-uji',
+    createdAt: new Date().toISOString()
+  }).returning({ id: users.id }).get().id;
+}
+
+function insertHouseholdRow(db: TestDatabase): number {
+  return db.insert(households).values({
+    houseNumber: 1,
+    houseLetter: 'A',
+    label: '1A',
+    uniqueCode: 11,
+    headName: 'Kepala Uji (Demo)',
+    waPhone: null,
+    billingStartMonth: '2026-09',
+    openingArrearsMonths: 0,
+    createdAt: new Date().toISOString()
+  }).returning({ id: households.id }).get().id;
+}
+
+function insertNonEmptyFixture(db: TestDatabase, table: 'users' | 'households' | 'payments' | 'cash_transactions'): void {
+  if (table === 'users') {
+    insertUserRow(db);
+    return;
+  }
+  if (table === 'households') {
+    insertHouseholdRow(db);
+    return;
+  }
+
+  const userId = insertUserRow(db);
+  if (table === 'payments') {
+    const householdId = insertHouseholdRow(db);
+    db.insert(payments).values({
+      householdId,
+      paidOn: '2026-12-01',
+      monthsCount: 1,
+      amountSen: monthlyFeeSen,
+      method: 'cash',
+      accountId: 'cash',
+      entryKind: 'normal',
+      reversesPaymentId: null,
+      idempotencyKey: 'uji-payment',
+      recordedBy: userId,
+      createdAt: new Date().toISOString()
+    }).run();
+    return;
+  }
+
+  db.insert(cashTransactions).values({
+    txDate: '2026-12-01',
+    accountId: 'cash',
+    kind: 'other_income',
+    categoryId: null,
+    description: 'Pemasukan uji',
+    amountSen: 1000,
+    transferToAccountId: null,
+    entryKind: 'normal',
+    reversesTxId: null,
+    idempotencyKey: 'uji-cash',
+    recordedBy: userId,
+    createdAt: new Date().toISOString()
+  }).run();
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop() as string, { recursive: true, force: true });
@@ -42,6 +111,10 @@ describe('validasi target seed demo', () => {
     expect(() => parseSeedDemoArgs([])).toThrow('--db wajib diisi');
   });
 
+  it('tidak memakai DB_PATH sebagai fallback saat --db tidak diberikan', () => {
+    expect(() => parseSeedDemoArgs([], { DB_PATH: '/tmp/x/demo.db' })).toThrow('--db wajib diisi');
+  });
+
   it.each([
     '/data/kas-rt.db',
     'data/kas-rt.db',
@@ -50,23 +123,37 @@ describe('validasi target seed demo', () => {
     expect(() => parseSeedDemoArgs(['--db', path, '--force'])).toThrow('path production');
   });
 
+  it('menolak varian kapitalisasi path production walaupun memakai --force', () => {
+    expect(() => parseSeedDemoArgs(['--db', './Data/Kas-RT.db', '--force'])).toThrow('path production');
+  });
+
+  it('menolak symlink target yang sama dengan DB_PATH walaupun memakai --force', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kasrt-seed-link-test-'));
+    tempDirs.push(dir);
+    const realPath = join(dir, 'real.db');
+    const linkPath = join(dir, 'link.db');
+    writeFileSync(realPath, '');
+    symlinkSync(realPath, linkPath);
+
+    expect(() => parseSeedDemoArgs(['--db', linkPath, '--force'], { DB_PATH: realPath })).toThrow('DB_PATH');
+  });
+
   it('menolak path yang sama dengan DB_PATH walaupun memakai --force', () => {
     const dbPath = resolve(tempDbPath());
     expect(() => parseSeedDemoArgs(['--db', dbPath, '--force'], { DB_PATH: dbPath })).toThrow('DB_PATH');
   });
 
-  it('menolak database non-kosong tanpa --force', async () => {
-    const dbPath = tempDbPath();
-    const database = createDatabase(dbPath);
-    database.db.insert(users).values({
-      username: 'bendahara',
-      passphraseHash: 'hash-uji',
-      createdAt: new Date().toISOString()
-    }).run();
-    database.close();
+  it.each(['users', 'households', 'payments', 'cash_transactions'] as const)(
+    'menolak database non-kosong karena tabel %s tanpa --force',
+    async (table) => {
+      const dbPath = tempDbPath();
+      const database = createDatabase(dbPath);
+      insertNonEmptyFixture(database.db, table);
+      database.close();
 
-    await expect(runSeedDemo({ dbPath, now: fixedNow })).rejects.toThrow('tidak kosong');
-  });
+      await expect(runSeedDemo({ dbPath, now: fixedNow })).rejects.toThrow('tidak kosong');
+    }
+  );
 
   it('mengosongkan data domain lama saat --force untuk seed ulang demo', async () => {
     const dbPath = tempDbPath();
