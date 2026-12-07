@@ -8,7 +8,7 @@ type WindowWithOpenFeatures = Window & {
 
 async function authenticate(page: Page) {
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
 }
 
 async function openArrearsAt(page: Page, date: string) {
@@ -122,7 +122,7 @@ test('mobile + keyboard: tombol Ingatkan membuka wa.me hasil render, menampilkan
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 
-  await page.getByRole('button', { name: 'Pengaturan' }).click();
+  await page.getByRole('button', { name: 'Pengaturan', exact: true }).click();
   await expect(page.getByText(/Placeholder tersedia:/)).toBeVisible();
   await expect(page.locator('code', { hasText: '{nominal_transfer}' })).toBeVisible();
   await expect(page.locator('code', { hasText: '{batas_transfer}' }).first()).toBeVisible();

@@ -10,7 +10,7 @@ setup('autentikasi bendahara untuk e2e', async ({ page }) => {
   await expect(passphraseField).toBeVisible();
   await passphraseField.fill(passphrase);
   await page.locator('form button[type="submit"]').click();
-  await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
   mkdirSync('e2e/.auth', { recursive: true });
   await page.context().storageState({ path: authFile });
 });

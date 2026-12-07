@@ -1530,6 +1530,7 @@ describe('summary dues API', () => {
       date: '2026-12-04',
       household_count: 0,
       billed_month: null,
+      due_date: null,
       cycle_status: 'no_cycle',
       billed_count: 0,
       paid_count: 0,
@@ -1576,6 +1577,7 @@ describe('summary dues API', () => {
         date,
         household_count: 44,
         billed_month: '2026-12',
+        due_date: '2026-12-05',
         cycle_status: 'open',
         billed_count: 44,
         paid_count: 36,
@@ -1787,6 +1789,7 @@ describe('summary dues API', () => {
     expect((await getSummary(app, cookie, '2026-12-04'))).toMatchObject({
       household_count: 1,
       billed_month: null,
+      due_date: null,
       cycle_status: 'no_cycle',
       billed_count: 0,
       coverage_ratio: 0

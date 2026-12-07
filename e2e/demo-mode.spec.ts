@@ -26,7 +26,7 @@ test('banner demo mengikuti flag setup pada layar login dan setelah login', asyn
 
   await page.getByRole('textbox', { name: 'Passphrase' }).fill('passphrase-e2e-fiktif');
   await page.locator('form button[type="submit"]').click();
-  await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
   await expect(banner).toBeVisible();
 
   await page.getByRole('button', { name: 'Rumah', exact: true }).click();
@@ -37,7 +37,7 @@ test('banner demo tidak tampil saat flag setup false', async ({ page }) => {
   await overrideSetupResponse(page, false);
   await page.goto('/');
 
-  await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
   await expect(page.getByText('Mode demo: seluruh data fiktif. Passphrase demo ada di README.')).toHaveCount(0);
 });
 
@@ -46,7 +46,7 @@ test('banner demo desktop berada di atas konten dan terlihat tanpa scroll', asyn
   await overrideSetupResponse(page, true);
   await page.goto('/');
 
-  await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
   const banner = page.getByText('Mode demo: seluruh data fiktif. Passphrase demo ada di README.');
   await expect(banner).toBeInViewport();
 

@@ -4,12 +4,12 @@ const baseUrl = 'http://127.0.0.1:4177';
 
 async function authenticate(page: Page) {
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
 }
 
 test('409 confirm ulang dari draft basi tetap menampilkan penjelasan setelah read-only', async ({ page, context }) => {
   await authenticate(page);
-  await page.getByRole('button', { name: 'Pengaturan' }).click();
+  await page.getByRole('button', { name: 'Pengaturan', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Tetapkan saldo awal' })).toBeVisible();
 
   await page.getByLabel('Bulan buku pertama').fill('2026-01');

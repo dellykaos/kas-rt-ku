@@ -1,4 +1,5 @@
-import type { DuesSummary } from './api';
+import type { CashSummaryDaily, DuesSummary, Household } from './api';
+import { formatRupiah } from '../shared/domain.js';
 
 export function formatMonthLong(month: string): string {
   const [year, monthNumber] = month.split('-').map(Number);
@@ -14,6 +15,13 @@ export function summaryCoverageText(summary: DuesSummary): string {
     return 'Belum ada kavling yang ditagih';
   }
   return `${Math.round(summary.coverage_ratio * 100)}% — ${summary.paid_count} dari ${summary.billed_count} kavling lunas`;
+}
+
+export function summaryCoverageCaption(summary: DuesSummary): string {
+  if (summary.billed_count === 0) {
+    return 'Belum ada kavling yang ditagih';
+  }
+  return `${summary.paid_count} dari ${summary.billed_count} kavling lunas`;
 }
 
 export function summaryCoveragePercent(summary: DuesSummary): string {
@@ -48,4 +56,61 @@ export function arrearsBarPercent(amountSen: number, largestAmountSen: number): 
     return 0;
   }
   return Math.max(6, Math.round((amountSen / largestAmountSen) * 100));
+}
+
+export function formatDateShort(date: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  return new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short' }).format(new Date(year, month - 1, day));
+}
+
+export function formatDateLong(date: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  return new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(year, month - 1, day));
+}
+
+export function signedRupiah(amountSen: number): string {
+  if (amountSen < 0) {
+    return `\u2212${formatRupiah(-amountSen)}`;
+  }
+  return `+${formatRupiah(amountSen)}`;
+}
+
+export function cashChartMaxSen(daily: CashSummaryDaily[]): number {
+  let max = 0;
+  for (const bucket of daily) {
+    max = Math.max(max, Math.abs(bucket.incomeSen ?? 0), Math.abs(bucket.expenseSen ?? 0));
+  }
+  return max;
+}
+
+export function cashBarHeightPercent(valueSen: number, maxSen: number): number {
+  if (maxSen <= 0 || valueSen === 0) {
+    return 0;
+  }
+  return Math.max(4, Math.round((Math.abs(valueSen) / maxSen) * 100));
+}
+
+export function cashDayAriaLabel(bucket: CashSummaryDaily): string {
+  const date = formatDateLong(bucket.date);
+  if (bucket.state === 'not_yet') {
+    return `${date}: belum terjadi`;
+  }
+  return `${date}: masuk ${formatRupiah(bucket.incomeSen ?? 0)}, keluar ${formatRupiah(bucket.expenseSen ?? 0)}`;
+}
+
+export function filterHouseholdsByLabel(households: Household[], query: string, maxResults = 8): Household[] {
+  const normalized = query.trim().toLowerCase();
+  if (normalized === '') {
+    return [];
+  }
+  return households
+    .filter((row) => row.label.toLowerCase().includes(normalized))
+    .slice(0, maxResults);
+}
+
+export function expenseSharePercent(amountSen: number, totalSen: number): number {
+  if (totalSen <= 0 || amountSen <= 0) {
+    return 0;
+  }
+  return Math.max(4, Math.round((amountSen / totalSen) * 100));
 }
