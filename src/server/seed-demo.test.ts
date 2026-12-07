@@ -1,0 +1,352 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { parseSeedDemoArgs, runSeedDemo } from '../../scripts/seed-demo.js';
+import { demoHouseholds } from '../../scripts/demo-data/households.js';
+import { createApi } from './app.js';
+import { readCashOpening } from './cash-book.js';
+import { createDatabase } from './db/index.js';
+import {
+  accounts,
+  bankTxMatches,
+  cashTransactions,
+  householdStatusChanges,
+  households,
+  payments,
+  settings,
+  users,
+  waReminders
+} from './db/schema.js';
+import { parseBcaCsv, prepareBcaImport } from '../shared/bca.js';
+import { calculateCashLedger } from '../shared/cash-ledger.js';
+
+const fixedNow = new Date(2026, 11, 7, 12, 0, 0);
+const monthlyFeeSen = 20_000_000;
+const tempDirs: string[] = [];
+
+function tempDbPath(name = 'demo.db') {
+  const dir = mkdtempSync(join(tmpdir(), 'kasrt-seed-demo-test-'));
+  tempDirs.push(dir);
+  return join(dir, name);
+}
+
+type TestDatabase = ReturnType<typeof createDatabase>['db'];
+
+function insertUserRow(db: TestDatabase): number {
+  return db.insert(users).values({
+    username: 'bendahara',
+    passphraseHash: 'hash-uji',
+    createdAt: new Date().toISOString()
+  }).returning({ id: users.id }).get().id;
+}
+
+function insertHouseholdRow(db: TestDatabase): number {
+  return db.insert(households).values({
+    houseNumber: 1,
+    houseLetter: 'A',
+    label: '1A',
+    uniqueCode: 11,
+    headName: 'Kepala Uji (Demo)',
+    waPhone: null,
+    billingStartMonth: '2026-09',
+    openingArrearsMonths: 0,
+    createdAt: new Date().toISOString()
+  }).returning({ id: households.id }).get().id;
+}
+
+function insertNonEmptyFixture(db: TestDatabase, table: 'users' | 'households' | 'payments' | 'cash_transactions'): void {
+  if (table === 'users') {
+    insertUserRow(db);
+    return;
+  }
+  if (table === 'households') {
+    insertHouseholdRow(db);
+    return;
+  }
+
+  const userId = insertUserRow(db);
+  if (table === 'payments') {
+    const householdId = insertHouseholdRow(db);
+    db.insert(payments).values({
+      householdId,
+      paidOn: '2026-12-01',
+      monthsCount: 1,
+      amountSen: monthlyFeeSen,
+      method: 'cash',
+      accountId: 'cash',
+      entryKind: 'normal',
+      reversesPaymentId: null,
+      idempotencyKey: 'uji-payment',
+      recordedBy: userId,
+      createdAt: new Date().toISOString()
+    }).run();
+    return;
+  }
+
+  db.insert(cashTransactions).values({
+    txDate: '2026-12-01',
+    accountId: 'cash',
+    kind: 'other_income',
+    categoryId: null,
+    description: 'Pemasukan uji',
+    amountSen: 1000,
+    transferToAccountId: null,
+    entryKind: 'normal',
+    reversesTxId: null,
+    idempotencyKey: 'uji-cash',
+    recordedBy: userId,
+    createdAt: new Date().toISOString()
+  }).run();
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop() as string, { recursive: true, force: true });
+  }
+});
+
+describe('validasi target seed demo', () => {
+  it('menolak jalan tanpa --db', () => {
+    expect(() => parseSeedDemoArgs([])).toThrow('--db wajib diisi');
+  });
+
+  it('tidak memakai DB_PATH sebagai fallback saat --db tidak diberikan', () => {
+    expect(() => parseSeedDemoArgs([], { DB_PATH: '/tmp/x/demo.db' })).toThrow('--db wajib diisi');
+  });
+
+  it.each([
+    '/data/kas-rt.db',
+    'data/kas-rt.db',
+    '/tmp/cadangan/data/kas-rt.db'
+  ])('menolak path production %s walaupun memakai --force', (path) => {
+    expect(() => parseSeedDemoArgs(['--db', path, '--force'])).toThrow('path production');
+  });
+
+  it('menolak varian kapitalisasi path production walaupun memakai --force', () => {
+    expect(() => parseSeedDemoArgs(['--db', './Data/Kas-RT.db', '--force'])).toThrow('path production');
+  });
+
+  it('menolak path production yang dijangkau lewat symlink direktori tanpa DB_PATH', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kasrt-seed-prod-link-test-'));
+    tempDirs.push(dir);
+    const dataDir = join(dir, 'data');
+    mkdirSync(dataDir);
+    writeFileSync(join(dataDir, 'kas-rt.db'), '');
+    symlinkSync(dataDir, join(dir, 'dblink'));
+
+    expect(() => parseSeedDemoArgs(['--db', join(dir, 'dblink', 'kas-rt.db'), '--force'], {})).toThrow('path production');
+  });
+
+  it('menolak symlink target yang sama dengan DB_PATH walaupun memakai --force', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kasrt-seed-link-test-'));
+    tempDirs.push(dir);
+    const realPath = join(dir, 'real.db');
+    const linkPath = join(dir, 'link.db');
+    writeFileSync(realPath, '');
+    symlinkSync(realPath, linkPath);
+
+    expect(() => parseSeedDemoArgs(['--db', linkPath, '--force'], { DB_PATH: realPath })).toThrow('DB_PATH');
+  });
+
+  it('menolak path yang sama dengan DB_PATH walaupun memakai --force', () => {
+    const dbPath = resolve(tempDbPath());
+    expect(() => parseSeedDemoArgs(['--db', dbPath, '--force'], { DB_PATH: dbPath })).toThrow('DB_PATH');
+  });
+
+  it.each(['users', 'households', 'payments', 'cash_transactions'] as const)(
+    'menolak database non-kosong karena tabel %s tanpa --force',
+    async (table) => {
+      const dbPath = tempDbPath();
+      const database = createDatabase(dbPath);
+      insertNonEmptyFixture(database.db, table);
+      database.close();
+
+      await expect(runSeedDemo({ dbPath, now: fixedNow })).rejects.toThrow('tidak kosong');
+    }
+  );
+
+  it('mengosongkan data domain lama saat --force untuk seed ulang demo', async () => {
+    const dbPath = tempDbPath();
+    await runSeedDemo({ dbPath, now: fixedNow });
+
+    const summary = await runSeedDemo({ dbPath, force: true, now: fixedNow });
+    expect(summary.householdCount).toBe(46);
+
+    const database = createDatabase(dbPath);
+    expect(database.db.select().from(households).all()).toHaveLength(46);
+    expect(database.db.select().from(users).all()).toHaveLength(1);
+    database.close();
+  });
+});
+
+describe('seed demo end-to-end', () => {
+  it('mengisi dataset fiktif lengkap lewat jalur API produksi', async () => {
+    const dbPath = tempDbPath();
+    const summary = await runSeedDemo({ dbPath, now: fixedNow });
+    expect(summary.householdCount).toBe(46);
+
+    const database = createDatabase(dbPath);
+    const { db } = database;
+    const householdRows = db.select().from(households).all();
+    expect(householdRows).toHaveLength(46);
+    expect(new Set(householdRows.map((row) => row.uniqueCode)).size).toBe(46);
+
+    const byLabel = new Map(householdRows.map((row) => [row.label, row]));
+    expect(byLabel.get('1A')?.uniqueCode).toBe(11);
+    expect(byLabel.get('6A')?.uniqueCode).toBe(61);
+    expect(byLabel.get('6B')?.uniqueCode).toBe(62);
+    expect(byLabel.get('10')?.uniqueCode).toBe(100);
+    expect(byLabel.get('10A')?.uniqueCode).toBe(101);
+    expect(byLabel.get('17A')?.uniqueCode).toBe(171);
+    expect(byLabel.get('17B')?.uniqueCode).toBe(172);
+
+    for (const row of householdRows) {
+      expect(row.headName).toMatch(/ \(Demo\)$/);
+      if (row.waPhone !== null) {
+        expect(row.waPhone).toMatch(/^62812000000\d{2}$/);
+      }
+    }
+
+    const statusRows = db.select().from(householdStatusChanges).all();
+    expect(statusRows.filter((row) => row.status === 'kosong').length).toBeGreaterThanOrEqual(2);
+    expect(statusRows.some((row) => row.status === 'disita')).toBe(true);
+
+    const settingRows = db.select().from(settings).all();
+    const settingsByKey = new Map(settingRows.map((row) => [row.key, row.value]));
+    expect(settingsByKey.get('demo_mode')).toBe('1');
+    expect(settingsByKey.get('bca_account_no')).toBe('1234567890');
+    expect(settingsByKey.get('bca_account_name')).toBe('BENDAHARA CONTOH');
+
+    const api = createApi(db);
+    const login = await api.request('/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: 'demo-kasrt' })
+    });
+    expect(login.status).toBe(200);
+    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0];
+
+    const opening = readCashOpening(db);
+    expect(opening.status).toBe('confirmed');
+    expect(opening.month).toBe('2026-09');
+
+    const cashRows = db.select().from(cashTransactions).all();
+    const expenses = cashRows.filter((row) => row.kind === 'expense');
+    expect(expenses.length).toBeGreaterThanOrEqual(40);
+    expect(new Set(expenses.map((row) => row.categoryId)).size).toBeGreaterThanOrEqual(3);
+    expect(cashRows.some((row) => row.kind === 'other_income')).toBe(true);
+    expect(cashRows.filter((row) => row.kind === 'transfer')).toHaveLength(1);
+    expect(cashRows.every((row) => row.idempotencyKey !== null)).toBe(true);
+
+    const paymentRows = db.select().from(payments).all();
+    const householdById = new Map(householdRows.map((row) => [row.id, row]));
+    const transferRows = paymentRows.filter((row) => row.method === 'transfer');
+    expect(transferRows.length).toBeGreaterThan(20);
+    for (const row of transferRows) {
+      const household = householdById.get(row.householdId);
+      expect(household).toBeDefined();
+      expect(row.amountSen).toBe(row.monthsCount * monthlyFeeSen + (household?.uniqueCode ?? 0) * 100);
+    }
+    expect(transferRows.some((row) => householdById.get(row.householdId)?.label === '6A' && row.monthsCount === 1 && row.amountSen === 20_006_100)).toBe(true);
+    expect(transferRows.some((row) => householdById.get(row.householdId)?.label === '10' && row.monthsCount === 3 && row.amountSen === 60_010_000)).toBe(true);
+    expect(transferRows.some((row) => householdById.get(row.householdId)?.label === '17B' && row.monthsCount === 2 && row.amountSen === 40_017_200)).toBe(true);
+    const cicilanRows = transferRows.filter((row) => householdById.get(row.householdId)?.label === '2' && row.monthsCount === 2);
+    expect(cicilanRows.length).toBeGreaterThanOrEqual(2);
+    expect(paymentRows.some((row) => row.method === 'cash')).toBe(true);
+
+    const accountRows = db.select().from(accounts).all();
+    const expectedClosing = accountRows.reduce((total, row) => total + row.openingBalanceSen, 0)
+      + paymentRows.reduce((total, row) => total + row.amountSen, 0)
+      + cashRows.filter((row) => row.kind === 'other_income').reduce((total, row) => total + row.amountSen, 0)
+      - expenses.reduce((total, row) => total + row.amountSen, 0);
+    const ledger = calculateCashLedger({
+      openingMonth: opening.month as string,
+      period: '2026-12',
+      settings: { billingOpenDay: 25, bookCutoffDay: 24 },
+      accounts: accountRows.map((row) => ({ id: row.id, openingBalanceSen: row.openingBalanceSen })),
+      payments: paymentRows.map((row) => ({ accountId: row.accountId, paidOn: row.paidOn, amountSen: row.amountSen })),
+      cashTransactions: cashRows.map((row) => ({
+        txDate: row.txDate,
+        kind: row.kind,
+        accountId: row.accountId,
+        transferToAccountId: row.transferToAccountId,
+        amountSen: row.amountSen
+      }))
+    });
+    expect(ledger.totalClosingBalanceSen).toBe(expectedClosing);
+
+    const reminderRows = db.select().from(waReminders).all();
+    expect(reminderRows.length).toBeGreaterThanOrEqual(8);
+    expect(new Set(reminderRows.map((row) => row.householdId)).size).toBeGreaterThanOrEqual(2);
+
+    const arrearsResponse = await api.request('/arrears?date=2026-12-07', { headers: { cookie } });
+    expect(arrearsResponse.status).toBe(200);
+    const arrearsBody = await arrearsResponse.json() as {
+      households: Array<{ household_id: number; arrears_months: number }>;
+    };
+    const arrearsMonths = arrearsBody.households.map((row) => row.arrears_months);
+    expect(arrearsMonths).toContain(1);
+    expect(arrearsMonths.some((months) => months >= 2)).toBe(true);
+    expect(arrearsBody.households.length).toBeLessThan(householdRows.length);
+
+    const guardedHouseholdId = reminderRows[0]?.householdId;
+    expect(guardedHouseholdId).toBeDefined();
+    const deleteGuarded = await api.request(`/households/${guardedHouseholdId}`, {
+      method: 'DELETE',
+      headers: { cookie }
+    });
+    expect(deleteGuarded.status).toBe(400);
+
+    const matchRows = db.select().from(bankTxMatches).all();
+    expect(matchRows.length).toBeGreaterThan(20);
+    expect(matchRows.some((row) => row.amountSen === 500_000_000)).toBe(false);
+    expect(matchRows.some((row) => row.amountSen === 7_550_000)).toBe(false);
+    expect(matchRows.some((row) => row.amountSen === 1_500_000)).toBe(false);
+    expect(matchRows.every((row) => row.matchReason !== 'debit' && row.matchReason !== 'other-credit')).toBe(true);
+
+    const tableNames = database.sqlite.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__drizzle%'"
+    ).all() as Array<{ name: string }>;
+    const serializedTables = JSON.stringify(tableNames.flatMap((table) => (
+      database.sqlite.prepare(`SELECT * FROM "${table.name}"`).all()
+    )));
+    expect(serializedTables).not.toContain('PT CONTOH SEJAHTERA');
+    expect(serializedTables).not.toContain('WARUNG CONTOH');
+    expect(serializedTables).not.toContain('BIAYA ADM');
+
+    database.close();
+  }, 30000);
+});
+
+describe('fixture mutasi demo', () => {
+  it('berformat BCA valid dan transaksi non-iuran terfilter dari payload impor', async () => {
+    const csv = readFileSync(new URL('../../scripts/demo-data/mutasi-bca-demo.csv', import.meta.url), 'utf8');
+    const parsed = parseBcaCsv(csv);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) {
+      return;
+    }
+
+    const prepared = await prepareBcaImport(csv, {
+      households: demoHouseholds.map((row, index) => ({
+        id: index + 1,
+        label: row.label,
+        uniqueCode: row.uniqueCode
+      })),
+      senderAliases: [],
+      monthlyFeeSen,
+      billingOpenDay: 25,
+      bookCutoffDay: 24
+    });
+    expect(prepared.ok).toBe(true);
+    if (!prepared.ok) {
+      return;
+    }
+    expect(prepared.value.summary.discardedCount).toBeGreaterThanOrEqual(3);
+    expect(prepared.value.summary.autoCount).toBeGreaterThanOrEqual(3);
+    expect(prepared.value.payload.rows.some((row) => row.amount_sen === 500_000_000)).toBe(false);
+    expect(prepared.value.payload.rows.some((row) => row.amount_sen === 7_550_000)).toBe(false);
+    expect(prepared.value.payload.rows.some((row) => row.amount_sen === 1_500_000)).toBe(false);
+  });
+});
