@@ -436,6 +436,16 @@ fieldset > .field-help {
     grid-column: 1 / -1;
   }
 
+  .app-shell > .demo-banner {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .app-shell.has-demo-banner .bottom-nav,
+  .app-shell.has-demo-banner .page-canvas {
+    grid-row: 3;
+  }
+
   .bottom-nav {
     position: sticky;
     top: 70px;

@@ -40,3 +40,28 @@ test('banner demo tidak tampil saat flag setup false', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
   await expect(page.getByText('Mode demo: seluruh data fiktif. Passphrase demo ada di README.')).toHaveCount(0);
 });
+
+test('banner demo desktop berada di atas konten dan terlihat tanpa scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await overrideSetupResponse(page, true);
+  await page.goto('/');
+
+  await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
+  const banner = page.getByText('Mode demo: seluruh data fiktif. Passphrase demo ada di README.');
+  await expect(banner).toBeInViewport();
+
+  const bannerBox = await banner.boundingBox();
+  const mainBox = await page.locator('.page-canvas').boundingBox();
+  const navBox = await page.locator('.bottom-nav').boundingBox();
+  expect(bannerBox).not.toBeNull();
+  expect(mainBox).not.toBeNull();
+  expect(navBox).not.toBeNull();
+  if (!bannerBox || !mainBox || !navBox) {
+    throw new Error('Bounding box layout demo tidak tersedia.');
+  }
+
+  expect(bannerBox.width).toBeGreaterThan(1000);
+  expect(bannerBox.y + bannerBox.height).toBeLessThanOrEqual(mainBox.y);
+  expect(bannerBox.y + bannerBox.height).toBeLessThanOrEqual(navBox.y);
+  expect(bannerBox.y + bannerBox.height).toBeLessThanOrEqual(800);
+});

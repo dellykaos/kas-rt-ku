@@ -56,8 +56,10 @@ export default function App() {
     return <AuthScreen mode={authState} demoMode={demoMode} onAuthenticated={() => setAuthState('authenticated')} />;
   }
 
+  const shellClass = `${page === 'ringkasan' ? 'app-shell summary-shell' : 'app-shell'}${demoMode ? ' has-demo-banner' : ''}`;
+
   return (
-    <div className={page === 'ringkasan' ? 'app-shell summary-shell' : 'app-shell'}>
+    <div className={shellClass}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">RT</span>
