@@ -1,7 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 const baseUrl = 'http://127.0.0.1:4177';
-const passphrase = 'passphrase-e2e-fiktif';
 
 type WindowWithOpenFeatures = Window & {
   __openFeaturesForTest?: Array<string | undefined>;
@@ -9,11 +8,7 @@ type WindowWithOpenFeatures = Window & {
 
 async function authenticate(page: Page) {
   await page.goto('/');
-  const passphraseField = page.getByRole('textbox', { name: 'Passphrase' });
-  await expect(passphraseField).toBeVisible();
-  await passphraseField.fill(passphrase);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
 }
 
 async function openArrearsAt(page: Page, date: string) {
@@ -127,7 +122,7 @@ test('mobile + keyboard: tombol Ingatkan membuka wa.me hasil render, menampilkan
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 
-  await page.getByRole('button', { name: 'Pengaturan' }).click();
+  await page.getByRole('button', { name: 'Pengaturan', exact: true }).click();
   await expect(page.getByText(/Placeholder tersedia:/)).toBeVisible();
   await expect(page.locator('code', { hasText: '{nominal_transfer}' })).toBeVisible();
   await expect(page.locator('code', { hasText: '{batas_transfer}' }).first()).toBeVisible();

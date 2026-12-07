@@ -1,15 +1,10 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 const baseUrl = 'http://127.0.0.1:4177';
-const passphrase = 'passphrase-e2e-fiktif';
 
 async function authenticate(page: Page) {
   await page.goto('/');
-  const passphraseField = page.getByRole('textbox', { name: 'Passphrase' });
-  await expect(passphraseField).toBeVisible();
-  await passphraseField.fill(passphrase);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
 }
 
 async function openPayments(page: Page) {

@@ -13,6 +13,7 @@ import { normalizeSenderName } from '../shared/bca.js';
 import { reminderMessage, waUrl } from '../shared/wa-reminder.js';
 import { validateCashTransactionInput } from '../shared/cash-transaction.js';
 import { monthlyReportToCsv } from '../shared/monthly-report-view.js';
+import { getCashSummary } from './cash-summary.js';
 import {
   CashServiceError,
   confirmCashOpening,
@@ -27,6 +28,7 @@ import {
   readReceiptImage,
   reverseCashTransaction,
   reversedTransactionId,
+  reversedTransactionIds,
   serializeCashTransaction,
   updateReceipt
 } from './cash-book.js';
@@ -75,7 +77,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
   });
 
   api.get('/auth/setup', (c) => {
-    return c.json({ needsSetup: countUsers(db) === 0 });
+    return c.json({ needsSetup: countUsers(db) === 0, demoMode: isDemoMode(db) });
   });
 
   api.post('/auth/setup', async (c) => {
@@ -217,6 +219,18 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
     if (hasPayments) {
       return c.json({ error: 'Kavling yang sudah memiliki pembayaran tidak dapat dihapus.' }, 400);
     }
+    const hasBankTxMatch = db.select({ id: bankTxMatches.id }).from(bankTxMatches)
+      .where(eq(bankTxMatches.householdId, household.id))
+      .get();
+    if (hasBankTxMatch) {
+      return c.json({ error: 'Kavling ini masih menjadi kandidat di antrean manual mutasi bank. Proses dulu di sana, "Konfirmasi iuran" ke rumah yang benar atau tandai "Bukan iuran", lalu hapus kavling.' }, 400);
+    }
+    const hasWaReminder = db.select({ id: waReminders.id }).from(waReminders)
+      .where(eq(waReminders.householdId, household.id))
+      .get();
+    if (hasWaReminder) {
+      return c.json({ error: 'Kavling yang sudah memiliki catatan pengingat WA tidak dapat dihapus.' }, 400);
+    }
     db.delete(households).where(eq(households.id, household.id)).run();
     return c.json({ ok: true });
   });
@@ -290,7 +304,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
             effectiveMonth: row.effective_month
           })),
           asOfDate: date,
-          existingAllocations: allocationsForHousehold(db, household.id).map((row) => ({
+          existingAllocations: allocationsForHousehold(db, household.id, date).map((row) => ({
             billMonth: row.billMonth,
             amountSen: row.amountSen,
             isOpeningArrears: row.isOpeningArrears
@@ -558,6 +572,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
         date,
         household_count: householdRows.length,
         billed_month: hasCycle ? cycle.billedMonth : null,
+        due_date: hasCycle ? cycle.dueDate : null,
         cycle_status: hasCycle ? cycle.status : 'no_cycle',
         billed_count: billedCount,
         paid_count: paidCount,
@@ -570,6 +585,20 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       });
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'Ringkasan iuran tidak dapat dihitung.' }, 400);
+    }
+  });
+
+  api.get('/summary/cash', (c) => {
+    try {
+      const result = getCashSummary(db, {
+        month: c.req.query('month'),
+        asOfDate: c.req.query('asOfDate'),
+        now: now()
+      });
+      c.header('Cache-Control', 'no-store');
+      return c.json(result);
+    } catch (error) {
+      return cashServiceResponse(c, error, 'Ringkasan kas tidak dapat dihitung.');
     }
   });
 
@@ -686,7 +715,9 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       return c.json({ error: 'Bulan buku harus memakai format YYYY-MM.' }, 400);
     }
     try {
-      return c.json(listCashTransactions(db, month).map((row) => serializeCashTransaction(row, reversedTransactionId(db, row.id))));
+      const rows = listCashTransactions(db, month);
+      const reversalIds = reversedTransactionIds(db, rows.map((row) => row.id));
+      return c.json(rows.map((row) => serializeCashTransaction(row, reversalIds.get(row.id) ?? null)));
     } catch (error) {
       return cashServiceResponse(c, error, 'Transaksi kas tidak dapat dibaca.');
     }
@@ -1746,6 +1777,11 @@ function connectionAddress(c: Context): string {
   } catch {
     return 'unknown';
   }
+}
+
+function isDemoMode(db: AppDatabase): boolean {
+  const row = db.select({ value: settings.value }).from(settings).where(eq(settings.key, 'demo_mode')).get();
+  return row?.value === '1';
 }
 
 function isTrustedProxy(remoteAddress: string): boolean {

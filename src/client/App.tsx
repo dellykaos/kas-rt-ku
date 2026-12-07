@@ -27,12 +27,17 @@ const pages: Array<{ key: PageKey; label: ReactNode }> = [
 
 export default function App() {
   const [authState, setAuthState] = useState<AuthState>('loading');
+  const [demoMode, setDemoMode] = useState(false);
   const [page, setPage] = useState<PageKey>('ringkasan');
+  const [cashInitialMonth, setCashInitialMonth] = useState<string | undefined>(undefined);
+  const [reportInitialMonth, setReportInitialMonth] = useState<string | undefined>(undefined);
+  const [householdFocusId, setHouseholdFocusId] = useState<number | undefined>(undefined);
 
   useEffect(() => {
     async function restoreAuth() {
       try {
-        const setup = await api<{ needsSetup: boolean }>('/api/auth/setup');
+        const setup = await api<{ needsSetup: boolean; demoMode: boolean }>('/api/auth/setup');
+        setDemoMode(setup.demoMode);
         if (setup.needsSetup) {
           setAuthState('setup');
           return;
@@ -51,11 +56,13 @@ export default function App() {
   }
 
   if (authState === 'setup' || authState === 'login') {
-    return <AuthScreen mode={authState} onAuthenticated={() => setAuthState('authenticated')} />;
+    return <AuthScreen mode={authState} demoMode={demoMode} onAuthenticated={() => setAuthState('authenticated')} />;
   }
 
+  const shellClass = `${page === 'ringkasan' ? 'app-shell summary-shell' : 'app-shell'}${demoMode ? ' has-demo-banner' : ''}`;
+
   return (
-    <div className={page === 'ringkasan' ? 'app-shell summary-shell' : 'app-shell'}>
+    <div className={shellClass}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">RT</span>
@@ -75,18 +82,33 @@ export default function App() {
         </button>
       </header>
 
+      {demoMode && <DemoBanner />}
+
       <main className="page-canvas">
         {page === 'ringkasan' && (
           <SummaryPage
             onOpenHouseholds={() => setPage('rumah')}
+            onOpenHousehold={(householdId) => {
+              setHouseholdFocusId(householdId);
+              setPage('rumah');
+            }}
             onOpenPayments={() => setPage('pembayaran')}
             onOpenArrears={() => setPage('tunggakan')}
+            onOpenCash={(month) => {
+              setCashInitialMonth(month);
+              setPage('kas');
+            }}
+            onOpenReport={(month) => {
+              setReportInitialMonth(month);
+              setPage('laporan');
+            }}
+            onOpenSettings={() => setPage('pengaturan')}
           />
         )}
-        {page === 'rumah' && <HouseholdsPage />}
+        {page === 'rumah' && <HouseholdsPage key={householdFocusId ?? 'all'} focusHouseholdId={householdFocusId} />}
         {page === 'pembayaran' && <PaymentsPage />}
-        {page === 'kas' && <CashPage onOpenSettings={() => setPage('pengaturan')} />}
-        {page === 'laporan' && <ReportGatePage onOpenSettings={() => setPage('pengaturan')} />}
+        {page === 'kas' && <CashPage key={cashInitialMonth ?? 'current'} initialMonth={cashInitialMonth} onOpenSettings={() => setPage('pengaturan')} />}
+        {page === 'laporan' && <ReportGatePage key={reportInitialMonth ?? 'current'} initialMonth={reportInitialMonth} onOpenSettings={() => setPage('pengaturan')} />}
         {page === 'impor' && <BankImportPage />}
         {page === 'tunggakan' && <ArrearsPage />}
         {page === 'pengaturan' && <SettingsPage />}
@@ -108,7 +130,11 @@ export default function App() {
   );
 }
 
-function AuthScreen({ mode, onAuthenticated }: { mode: 'setup' | 'login'; onAuthenticated: () => void }) {
+function DemoBanner() {
+  return <p className="demo-banner">Mode demo: seluruh data fiktif. Passphrase demo ada di README.</p>;
+}
+
+function AuthScreen({ mode, demoMode, onAuthenticated }: { mode: 'setup' | 'login'; demoMode: boolean; onAuthenticated: () => void }) {
   const [passphrase, setPassphrase] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
@@ -133,6 +159,7 @@ function AuthScreen({ mode, onAuthenticated }: { mode: 'setup' | 'login'; onAuth
 
   return (
     <main className="auth-shell">
+      {demoMode && <DemoBanner />}
       <section className="auth-card" aria-labelledby="auth-title">
         <span className="brand-mark large" aria-hidden="true">RT</span>
         <p className="eyebrow">Kas RT-ku</p>

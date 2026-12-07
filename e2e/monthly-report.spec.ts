@@ -1,15 +1,9 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 const baseUrl = 'http://127.0.0.1:4177';
-const passphrase = 'passphrase-e2e-fiktif';
-
 async function authenticate(page: Page) {
   await page.goto('/');
-  const passphraseField = page.getByRole('textbox', { name: 'Passphrase' });
-  await expect(passphraseField).toBeVisible();
-  await passphraseField.fill(passphrase);
-  await page.locator('form button[type="submit"]').click();
-  await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
 }
 
 async function seedReportData(context: BrowserContext) {
@@ -23,26 +17,48 @@ async function seedReportData(context: BrowserContext) {
   });
   expect(settings.ok(), await settings.text()).toBeTruthy();
 
-  const opening = await context.request.post(`${baseUrl}/api/cash-opening/confirm`, {
-    data: { month: '2026-01', balances: { bca: 1_000_000_000, cash: 5_000_000 } }
-  });
-  expect(opening.ok(), await opening.text()).toBeTruthy();
+  const openingBefore = await context.request.get(`${baseUrl}/api/cash-opening`);
+  expect(openingBefore.ok()).toBeTruthy();
+  const openingBeforeBody = await openingBefore.json() as { status: 'unconfigured' | 'confirmed' };
+  if (openingBeforeBody.status === 'unconfigured') {
+    const opening = await context.request.post(`${baseUrl}/api/cash-opening/confirm`, {
+      data: { month: '2026-01', balances: { bca: 1_000_000_000, cash: 5_000_000 } }
+    });
+    expect(opening.ok(), await opening.text()).toBeTruthy();
+  }
 
+  const existingHouseholds = await context.request.get(`${baseUrl}/api/households`);
+  expect(existingHouseholds.ok()).toBeTruthy();
+  const householdRows = await existingHouseholds.json() as Array<{ id: number; label: string }>;
+  const householdByLabel = new Map(householdRows.map((row) => [row.label, row]));
   let payingHouseholdId = 0;
-  for (let number = 1; number <= 46; number += 1) {
+  const reportHouseNumbers = [
+    ...Array.from({ length: 37 }, (_, index) => 51 + index),
+    ...Array.from({ length: 9 }, (_, index) => 89 + index)
+  ];
+  for (const number of reportHouseNumbers) {
+    const label = number === 56 ? '56A' : `${number}I`;
+    const existing = householdByLabel.get(label);
+    if (existing) {
+      if (number === 56) {
+        payingHouseholdId = existing.id;
+      }
+      continue;
+    }
     const household = await context.request.post(`${baseUrl}/api/households`, {
       data: {
         house_number: number,
-        house_letter: number === 6 ? 'A' : '',
-        head_name: number === 6 ? 'SENTINEL_NAMA_KK_FIKTIF' : `Kepala Fiktif ${number}`,
-        wa_phone: number === 6 ? '0812-0000-0000' : null,
+        house_letter: number === 56 ? 'A' : 'I',
+        head_name: number === 56 ? 'SENTINEL_NAMA_KK_FIKTIF' : `Kepala Fiktif ${number}`,
+        wa_phone: number === 56 ? '0812-0000-0000' : null,
         billing_start_month: '2026-01',
         opening_arrears_months: 0
       }
     });
     expect(household.ok(), await household.text()).toBeTruthy();
-    const body = await household.json() as { id: number };
-    if (number === 6) {
+    const body = await household.json() as { id: number; label: string };
+    householdByLabel.set(body.label, body);
+    if (number === 56) {
       payingHouseholdId = body.id;
     }
   }
@@ -53,7 +69,8 @@ async function seedReportData(context: BrowserContext) {
       paid_on: '2026-01-05',
       months_count: 1,
       method: 'transfer',
-      account_id: 'bca'
+      account_id: 'bca',
+      idempotency_key: 'report-e2e-payment-56A'
     }
   });
   expect(payment.ok(), await payment.text()).toBeTruthy();
@@ -114,7 +131,7 @@ test('laporan 10 bagian menjaga privasi, menyalin ringkasan WA, dan dapat dirend
   await seedReportData(context);
 
   await page.getByRole('button', { name: 'Laporan', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Laporan kas bulanan' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Laporan kas bulanan', exact: true })).toBeVisible();
   await page.locator('#report-month').fill('2026-01');
   await expect(page.getByRole('heading', { name: '1. Judul dan periode' })).toBeVisible();
 

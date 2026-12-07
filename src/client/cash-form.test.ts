@@ -200,7 +200,8 @@ describe('balanceCorrectionPayloadFromForm', () => {
         description: 'Koreksi saldo — selisih hitung tunai',
         amountSen: 2500000,
         period: '2026-02',
-        idempotencyKey: 'fix-1'
+        idempotencyKey: 'fix-1',
+        isBalanceCorrection: true
       }
     });
   });
@@ -225,7 +226,8 @@ describe('balanceCorrectionPayloadFromForm', () => {
       payload: {
         kind: 'expense',
         categoryId: 5,
-        description: 'Koreksi saldo'
+        description: 'Koreksi saldo',
+        isBalanceCorrection: true
       }
     });
   });

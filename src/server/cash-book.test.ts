@@ -4,6 +4,8 @@ import { createDatabase } from './db/index.js';
 import { accounts, cashBookSettings, cashTransactions, households, payments } from './db/schema.js';
 import { eq } from 'drizzle-orm';
 import { cashLedgerTransactionColumns, cashTransactionMetaColumns, confirmCashOpening, jakartaDateString, listCashTransactions } from './cash-book.js';
+import { bookMonth } from '../shared/domain.js';
+import { cashBookPeriod } from '../shared/cash-ledger.js';
 
 function makeApp() {
   const database = createDatabase(':memory:');
@@ -392,6 +394,75 @@ describe('cash transaction API', () => {
     close();
   });
 
+  it('menolak pemakaian penanda Koreksi saldo tanpa flag koreksi khusus', async () => {
+    const { app, close, cookie } = await makeAuthedApp();
+    const today = jakartaToday();
+    const period = bookMonth(today);
+    await confirmOpening(app, cookie, period);
+
+    const categoriesResponse = await app.request('/api/expense-categories', { headers: { cookie } });
+    const categories = await categoriesResponse.json() as Array<{ id: number; name: string }>;
+    const correctionCategory = categories.find((category) => category.name === 'Koreksi saldo');
+    expect(correctionCategory).toBeDefined();
+
+    const expense = await createTransaction(app, cookie, {
+      txDate: today,
+      period,
+      kind: 'expense',
+      categoryId: correctionCategory?.id,
+      description: 'Penyesuaian kas fiktif',
+      idempotencyKey: 'direct-expense-correction'
+    });
+    expect(expense.status).toBe(422);
+    expect(await expense.json()).toEqual({ error: 'Penanda Koreksi saldo hanya boleh dibuat lewat alur Koreksi saldo.' });
+
+    const income = await createTransaction(app, cookie, {
+      txDate: today,
+      period,
+      kind: 'other_income',
+      categoryId: null,
+      description: 'Koreksi saldo titipan fiktif',
+      idempotencyKey: 'direct-income-correction'
+    });
+    expect(income.status).toBe(422);
+    expect(await income.json()).toEqual({ error: 'Penanda Koreksi saldo hanya boleh dibuat lewat alur Koreksi saldo.' });
+    close();
+  });
+
+  it('menolak koreksi saldo bertanggal bukan hari ini dan menerima koreksi sah ber-flag', async () => {
+    const { app, close, cookie } = await makeAuthedApp();
+    const today = jakartaToday();
+    const period = bookMonth(today);
+    await confirmOpening(app, cookie, period);
+    const bounds = cashBookPeriod(period, { billingOpenDay: 25, bookCutoffDay: 24 });
+    const otherDate = bounds.startDate === today ? bounds.endDate : bounds.startDate;
+    expect(otherDate).not.toBe(today);
+
+    const wrongDate = await createTransaction(app, cookie, {
+      txDate: otherDate,
+      period,
+      kind: 'other_income',
+      categoryId: null,
+      description: 'Koreksi saldo — selisih fiktif',
+      isBalanceCorrection: true,
+      idempotencyKey: 'wrong-date-correction'
+    });
+    expect(wrongDate.status).toBe(422);
+    expect(await wrongDate.json()).toEqual({ error: 'Koreksi saldo harus bertanggal hari ini.' });
+
+    const valid = await createTransaction(app, cookie, {
+      txDate: today,
+      period,
+      kind: 'other_income',
+      categoryId: null,
+      description: 'Koreksi saldo — selisih fiktif',
+      isBalanceCorrection: true,
+      idempotencyKey: 'valid-correction'
+    });
+    expect(valid.status).toBe(201);
+    close();
+  });
+
   it('menolak reversal atas reversal', async () => {
     const { app, close, cookie } = await makeAuthedApp();
     await confirmOpening(app, cookie, '2025-12');
@@ -516,6 +587,32 @@ describe('expense category dan receipt API', () => {
       body: largeForm
     });
     expect(tooLarge.status).toBe(413);
+    close();
+  });
+
+  it('menolak upload foto nota untuk transaksi selain pengeluaran', async () => {
+    const { app, close, cookie } = await makeAuthedApp();
+    await confirmOpening(app, cookie);
+    const created = await createTransaction(app, cookie, {
+      kind: 'transfer',
+      categoryId: null,
+      transferToAccountId: 'cash',
+      description: 'Pindah dana fiktif',
+      idempotencyKey: 'transfer-no-receipt'
+    });
+    expect(created.status).toBe(201);
+    const tx = await created.json();
+
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const form = new FormData();
+    form.set('receipt', new File([png], 'nota.png', { type: 'image/png' }));
+    const upload = await app.request(`/api/cash-transactions/${tx.id}/receipt`, {
+      method: 'POST',
+      headers: { cookie },
+      body: form
+    });
+    expect(upload.status).toBe(400);
+    expect(await upload.json()).toEqual({ error: 'Foto nota hanya dapat dilampirkan pada pengeluaran.' });
     close();
   });
 

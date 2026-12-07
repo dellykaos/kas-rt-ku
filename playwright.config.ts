@@ -10,8 +10,13 @@ export default defineConfig({
   },
   projects: [
     {
+      name: 'auth-setup',
+      testMatch: /auth\.setup\.ts/
+    },
+    {
       name: 'mobile-chromium',
-      use: { ...devices['Pixel 7'] }
+      dependencies: ['auth-setup'],
+      use: { ...devices['Pixel 7'], storageState: 'e2e/.auth/user.json' }
     }
   ],
   webServer: {

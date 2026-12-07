@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Household, type HouseholdImportResult, type HouseStatus } from './api';
 import { emptyHouseholdForm, householdPayloadFromForm, householdToForm, type HouseholdFormValues } from './household-form';
 import { statusAt } from '../shared/domain.js';
@@ -19,7 +19,7 @@ function currentMonth(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
-export default function HouseholdsPage() {
+export default function HouseholdsPage({ focusHouseholdId }: { focusHouseholdId?: number } = {}) {
   const [households, setHouseholds] = useState<Household[]>([]);
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<HouseholdFormValues>(emptyHouseholdForm);
@@ -31,9 +31,17 @@ export default function HouseholdsPage() {
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
 
+  const focusRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     void loadHouseholds();
   }, []);
+
+  useEffect(() => {
+    if (!loading && focusRef.current) {
+      focusRef.current.scrollIntoView({ block: 'center' });
+    }
+  }, [loading, focusHouseholdId]);
 
   async function loadHouseholds() {
     setLoading(true);
@@ -244,7 +252,11 @@ export default function HouseholdsPage() {
               const activeStatus = statusAt(changes, currentMonth());
               const draft = statusDraftFor(household);
               return (
-                <article className="household-card" key={household.id}>
+                <article
+                  className={focusHouseholdId === household.id ? 'household-card household-card-focused' : 'household-card'}
+                  key={household.id}
+                  ref={focusHouseholdId === household.id ? (node) => { focusRef.current = node; } : undefined}
+                >
                   <header>
                     <div>
                       <span className="household-label">{household.label}</span>

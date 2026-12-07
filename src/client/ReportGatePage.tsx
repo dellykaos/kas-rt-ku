@@ -31,8 +31,8 @@ function money(amountSen: number) {
   return <span className={amountSen < 0 ? 'report-money negative-amount' : 'report-money'}>{formatRupiah(amountSen)}</span>;
 }
 
-export default function ReportGatePage({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const [month, setMonth] = useState(() => bookMonth(todayString()));
+export default function ReportGatePage({ onOpenSettings, initialMonth }: { onOpenSettings: () => void; initialMonth?: string }) {
+  const [month, setMonth] = useState(() => initialMonth && isValidMonth(initialMonth) ? initialMonth : bookMonth(todayString()));
   const [place, setPlace] = useState('');
   const [debouncedPlace, setDebouncedPlace] = useState('');
   const [report, setReport] = useState<MonthlyReportResult | null>(null);

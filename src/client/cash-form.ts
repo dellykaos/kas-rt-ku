@@ -21,6 +21,7 @@ export type CashTransactionPayload = {
   amountSen: number;
   period: string;
   idempotencyKey: string;
+  isBalanceCorrection?: boolean;
 };
 
 type CashValidationContext = {
@@ -155,7 +156,7 @@ export function balanceCorrectionPayloadFromForm(form: {
   }
   const note = form.note.trim();
   const description = note === '' ? 'Koreksi saldo' : `Koreksi saldo — ${note}`;
-  return cashTransactionPayloadFromForm({
+  const parsed = cashTransactionPayloadFromForm({
     kind: form.direction === 'increase' ? 'other_income' : 'expense',
     txDate: context.today,
     accountId: form.accountId,
@@ -164,4 +165,8 @@ export function balanceCorrectionPayloadFromForm(form: {
     description,
     amountRupiah: form.amountRupiah
   }, { ...context, allowBalanceCorrection: true });
+  if (!parsed.ok) {
+    return parsed;
+  }
+  return { ok: true, payload: { ...parsed.payload, isBalanceCorrection: true } };
 }

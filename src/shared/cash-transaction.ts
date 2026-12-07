@@ -13,6 +13,7 @@ export type CashTransactionInput = {
   amountSen: number;
   period: string | null;
   idempotencyKey: string | null;
+  isBalanceCorrection: boolean;
 };
 
 export function isSafeIntegerSen(value: unknown): value is number {
@@ -80,6 +81,11 @@ export function validateCashTransactionInput(body: Record<string, unknown>):
     return { ok: false, error: 'Idempotency key tidak valid.' };
   }
 
+  const isBalanceCorrection = body.isBalanceCorrection;
+  if (isBalanceCorrection !== undefined && isBalanceCorrection !== null && typeof isBalanceCorrection !== 'boolean') {
+    return { ok: false, error: 'Flag koreksi saldo tidak valid.' };
+  }
+
   return {
     ok: true,
     value: {
@@ -91,7 +97,8 @@ export function validateCashTransactionInput(body: Record<string, unknown>):
       description: description.trim(),
       amountSen,
       period: typeof period === 'string' ? period : null,
-      idempotencyKey: typeof idempotencyKey === 'string' ? idempotencyKey : null
+      idempotencyKey: typeof idempotencyKey === 'string' ? idempotencyKey : null,
+      isBalanceCorrection: isBalanceCorrection === true
     }
   };
 }
