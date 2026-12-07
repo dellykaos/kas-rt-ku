@@ -74,7 +74,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
   });
 
   api.get('/auth/setup', (c) => {
-    return c.json({ needsSetup: countUsers(db) === 0 });
+    return c.json({ needsSetup: countUsers(db) === 0, demoMode: isDemoMode(db) });
   });
 
   api.post('/auth/setup', async (c) => {
@@ -215,6 +215,18 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       .get();
     if (hasPayments) {
       return c.json({ error: 'Kavling yang sudah memiliki pembayaran tidak dapat dihapus.' }, 400);
+    }
+    const hasBankTxMatch = db.select({ id: bankTxMatches.id }).from(bankTxMatches)
+      .where(eq(bankTxMatches.householdId, household.id))
+      .get();
+    if (hasBankTxMatch) {
+      return c.json({ error: 'Kavling ini masih menjadi kandidat di antrean manual mutasi bank. Proses dulu di sana, "Konfirmasi iuran" ke rumah yang benar atau tandai "Bukan iuran", lalu hapus kavling.' }, 400);
+    }
+    const hasWaReminder = db.select({ id: waReminders.id }).from(waReminders)
+      .where(eq(waReminders.householdId, household.id))
+      .get();
+    if (hasWaReminder) {
+      return c.json({ error: 'Kavling yang sudah memiliki catatan pengingat WA tidak dapat dihapus.' }, 400);
     }
     db.delete(households).where(eq(households.id, household.id)).run();
     return c.json({ ok: true });
@@ -1684,6 +1696,11 @@ function connectionAddress(c: Context): string {
   } catch {
     return 'unknown';
   }
+}
+
+function isDemoMode(db: AppDatabase): boolean {
+  const row = db.select({ value: settings.value }).from(settings).where(eq(settings.key, 'demo_mode')).get();
+  return row?.value === '1';
 }
 
 function isTrustedProxy(remoteAddress: string): boolean {
