@@ -27,12 +27,14 @@ const pages: Array<{ key: PageKey; label: ReactNode }> = [
 
 export default function App() {
   const [authState, setAuthState] = useState<AuthState>('loading');
+  const [demoMode, setDemoMode] = useState(false);
   const [page, setPage] = useState<PageKey>('ringkasan');
 
   useEffect(() => {
     async function restoreAuth() {
       try {
-        const setup = await api<{ needsSetup: boolean }>('/api/auth/setup');
+        const setup = await api<{ needsSetup: boolean; demoMode: boolean }>('/api/auth/setup');
+        setDemoMode(setup.demoMode);
         if (setup.needsSetup) {
           setAuthState('setup');
           return;
@@ -51,7 +53,7 @@ export default function App() {
   }
 
   if (authState === 'setup' || authState === 'login') {
-    return <AuthScreen mode={authState} onAuthenticated={() => setAuthState('authenticated')} />;
+    return <AuthScreen mode={authState} demoMode={demoMode} onAuthenticated={() => setAuthState('authenticated')} />;
   }
 
   return (
@@ -74,6 +76,8 @@ export default function App() {
           Keluar
         </button>
       </header>
+
+      {demoMode && <DemoBanner />}
 
       <main className="page-canvas">
         {page === 'ringkasan' && (
@@ -108,7 +112,11 @@ export default function App() {
   );
 }
 
-function AuthScreen({ mode, onAuthenticated }: { mode: 'setup' | 'login'; onAuthenticated: () => void }) {
+function DemoBanner() {
+  return <p className="demo-banner">Mode demo: seluruh data fiktif. Passphrase demo ada di README.</p>;
+}
+
+function AuthScreen({ mode, demoMode, onAuthenticated }: { mode: 'setup' | 'login'; demoMode: boolean; onAuthenticated: () => void }) {
   const [passphrase, setPassphrase] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
@@ -133,6 +141,7 @@ function AuthScreen({ mode, onAuthenticated }: { mode: 'setup' | 'login'; onAuth
 
   return (
     <main className="auth-shell">
+      {demoMode && <DemoBanner />}
       <section className="auth-card" aria-labelledby="auth-title">
         <span className="brand-mark large" aria-hidden="true">RT</span>
         <p className="eyebrow">Kas RT-ku</p>
