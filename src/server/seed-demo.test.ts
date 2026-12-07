@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -125,6 +125,17 @@ describe('validasi target seed demo', () => {
 
   it('menolak varian kapitalisasi path production walaupun memakai --force', () => {
     expect(() => parseSeedDemoArgs(['--db', './Data/Kas-RT.db', '--force'])).toThrow('path production');
+  });
+
+  it('menolak path production yang dijangkau lewat symlink direktori tanpa DB_PATH', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kasrt-seed-prod-link-test-'));
+    tempDirs.push(dir);
+    const dataDir = join(dir, 'data');
+    mkdirSync(dataDir);
+    writeFileSync(join(dataDir, 'kas-rt.db'), '');
+    symlinkSync(dataDir, join(dir, 'dblink'));
+
+    expect(() => parseSeedDemoArgs(['--db', join(dir, 'dblink', 'kas-rt.db'), '--force'], {})).toThrow('path production');
   });
 
   it('menolak symlink target yang sama dengan DB_PATH walaupun memakai --force', () => {

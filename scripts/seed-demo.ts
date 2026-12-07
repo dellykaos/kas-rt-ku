@@ -90,7 +90,7 @@ export function parseSeedDemoArgs(args: readonly string[], env: EnvWithDbPath = 
 
 export function assertSafeSeedTarget(dbPath: string, env: EnvWithDbPath = process.env): void {
   const normalized = normalizePathForComparison(dbPath);
-  const lowercaseNormalized = normalized.toLowerCase();
+  const lowercaseNormalized = canonicalPathForComparison(normalized).toLowerCase();
   if (lowercaseNormalized === '/data/kas-rt.db' || lowercaseNormalized.endsWith('/data/kas-rt.db')) {
     throw new Error('Seed demo menolak path production data/kas-rt.db walaupun --force diberikan.');
   }
