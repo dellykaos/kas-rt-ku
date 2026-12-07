@@ -73,7 +73,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
   });
 
   api.get('/auth/setup', (c) => {
-    return c.json({ needsSetup: countUsers(db) === 0 });
+    return c.json({ needsSetup: countUsers(db) === 0, demoMode: isDemoMode(db) });
   });
 
   api.post('/auth/setup', async (c) => {
@@ -1680,6 +1680,11 @@ function connectionAddress(c: Context): string {
   } catch {
     return 'unknown';
   }
+}
+
+function isDemoMode(db: AppDatabase): boolean {
+  const row = db.select({ value: settings.value }).from(settings).where(eq(settings.key, 'demo_mode')).get();
+  return row?.value === '1';
 }
 
 function isTrustedProxy(remoteAddress: string): boolean {

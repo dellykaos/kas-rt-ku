@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { createDatabase } from './db/index.js';
-import { bankImports, bankTxMatches, householdStatusChanges, paymentAllocations, payments, users, waReminders } from './db/schema.js';
+import { bankImports, bankTxMatches, householdStatusChanges, paymentAllocations, payments, settings, users, waReminders } from './db/schema.js';
 
 function makeApp() {
   const database = createDatabase(':memory:');
@@ -19,7 +19,7 @@ describe('autentikasi bendahara', () => {
 
     const initialSetup = await app.request('/api/auth/setup');
     expect(initialSetup.status).toBe(200);
-    expect(await initialSetup.json()).toEqual({ needsSetup: true });
+    expect(await initialSetup.json()).toEqual({ needsSetup: true, demoMode: false });
 
     const unauthorized = await app.request('/api/settings');
     expect(unauthorized.status).toBe(401);
@@ -55,6 +55,17 @@ describe('autentikasi bendahara', () => {
       book_cutoff_day: 24,
       monthly_fee_sen: 20000000
     });
+
+    close();
+  });
+
+  it('membaca demo_mode dari settings pada respons setup publik', async () => {
+    const { app, db, close } = makeApp();
+    db.insert(settings).values({ key: 'demo_mode', value: '1' }).run();
+
+    const response = await app.request('/api/auth/setup');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ needsSetup: true, demoMode: true });
 
     close();
   });
@@ -182,6 +193,31 @@ describe('settings API', () => {
       monthly_fee_sen: 20000000,
       treasurer_name: 'Bendahara Fiktif'
     });
+
+    close();
+  });
+
+  it('menolak demo_mode lewat API dan tidak membawanya di respons settings', async () => {
+    const { app, db, close } = makeApp();
+    const setup = await app.request('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: 'passphrase-rt-1' })
+    });
+    const cookie = extractSessionCookie(setup);
+
+    const update = await app.request('/api/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ demo_mode: '0' })
+    });
+    expect(update.status).toBe(400);
+    expect(await update.json()).toEqual({ error: 'Pengaturan tidak dikenal: demo_mode.' });
+
+    db.insert(settings).values({ key: 'demo_mode', value: '1' }).run();
+    const response = await app.request('/api/settings', { headers: { cookie } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).not.toHaveProperty('demo_mode');
 
     close();
   });

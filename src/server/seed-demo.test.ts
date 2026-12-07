@@ -219,6 +219,10 @@ describe('seed demo end-to-end', () => {
     expect(settingsByKey.get('bca_account_name')).toBe('BENDAHARA CONTOH');
 
     const api = createApi(db);
+    const setupState = await api.request('/auth/setup');
+    expect(setupState.status).toBe(200);
+    expect(await setupState.json()).toEqual({ needsSetup: false, demoMode: true });
+
     const login = await api.request('/auth/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
