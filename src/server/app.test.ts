@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { createDatabase } from './db/index.js';
-import { bankImports, paymentAllocations, payments, users, waReminders } from './db/schema.js';
+import { bankImports, bankTxMatches, householdStatusChanges, paymentAllocations, payments, users, waReminders } from './db/schema.js';
 
 function makeApp() {
   const database = createDatabase(':memory:');
@@ -356,6 +356,122 @@ describe('households API', () => {
     });
     expect(removed.status).toBe(400);
     expect(await removed.json()).toEqual({ error: 'Kavling yang sudah memiliki pembayaran tidak dapat dihapus.' });
+
+    close();
+  });
+
+  it('menolak penghapusan kavling yang sudah memiliki catatan pengingat WA', async () => {
+    const { app, db, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+    const reminder = await app.request(`/api/households/${household.id}/reminders`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ kind: 'reminder', message: 'Pengingat fiktif' })
+    });
+    expect(reminder.status).toBe(201);
+
+    const removed = await app.request(`/api/households/${household.id}`, {
+      method: 'DELETE',
+      headers: { cookie }
+    });
+    expect(removed.status).toBe(400);
+    expect(await removed.json()).toEqual({ error: 'Kavling yang sudah memiliki catatan pengingat WA tidak dapat dihapus.' });
+
+    const listed = await app.request('/api/households', { headers: { cookie } });
+    expect(listed.status).toBe(200);
+    expect((await listed.json()).map((row: { id: number }) => row.id)).toContain(household.id);
+    expect(db.select().from(waReminders).all()).toHaveLength(1);
+
+    close();
+  });
+
+  it('menolak penghapusan kavling kandidat antrean manual sampai barisnya diproses bukan iuran', async () => {
+    const { app, db, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+    const match = db.insert(bankTxMatches).values({
+      dedupeKey: 'fiktif-manual-delete-guard',
+      txDate: '2026-12-01',
+      amountSen: 20_006_100,
+      bookMonth: '2026-11',
+      status: 'manual',
+      matchReason: 'kandidat fiktif untuk tes',
+      householdId: household.id,
+      monthsCount: null,
+      paymentId: null,
+      createdAt: '2026-12-01T10:00:00.000Z',
+      resolvedAt: null
+    }).returning().get();
+
+    const removed = await app.request(`/api/households/${household.id}`, {
+      method: 'DELETE',
+      headers: { cookie }
+    });
+    expect(removed.status).toBe(400);
+    expect(await removed.json()).toEqual({
+      error: 'Kavling ini masih menjadi kandidat di antrean manual mutasi bank. Proses dulu di sana, "Konfirmasi iuran" ke rumah yang benar atau tandai "Bukan iuran", lalu hapus kavling.'
+    });
+
+    const discard = await app.request(`/api/bank-transactions/${match.id}/not-iuran`, {
+      method: 'POST',
+      headers: { cookie }
+    });
+    expect(discard.status).toBe(200);
+    const removedAfterDiscard = await app.request(`/api/households/${household.id}`, {
+      method: 'DELETE',
+      headers: { cookie }
+    });
+    expect(removedAfterDiscard.status).toBe(200);
+    expect(await removedAfterDiscard.json()).toEqual({ ok: true });
+
+    close();
+  });
+
+  it('menghapus kavling tanpa jejak restrict beserta riwayat statusnya', async () => {
+    const { app, db, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+    const status = await app.request(`/api/households/${household.id}/status-changes`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ status: 'kosong', effective_month: '2026-12' })
+    });
+    expect(status.status).toBe(201);
+
+    const removed = await app.request(`/api/households/${household.id}`, {
+      method: 'DELETE',
+      headers: { cookie }
+    });
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toEqual({ ok: true });
+    const listed = await app.request('/api/households', { headers: { cookie } });
+    expect(await listed.json()).toEqual([]);
+    expect(db.select().from(householdStatusChanges).all()).toEqual([]);
+
+    close();
+  });
+
+  it('menjaga penyalahgunaan DELETE kavling: tanpa sesi 401, id tidak dikenal 404, id non-angka bukan 500', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+
+    const unauthenticated = await app.request('/api/households/1', { method: 'DELETE' });
+    expect(unauthenticated.status).toBe(401);
+
+    const missing = await app.request('/api/households/99999', {
+      method: 'DELETE',
+      headers: { cookie }
+    });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: 'Kavling tidak ditemukan.' });
+
+    const nonNumeric = await app.request('/api/households/bukan-angka', {
+      method: 'DELETE',
+      headers: { cookie }
+    });
+    expect(nonNumeric.status).toBe(404);
+    expect(await nonNumeric.json()).toEqual({ error: 'Kavling tidak ditemukan.' });
 
     close();
   });
