@@ -323,6 +323,147 @@ describe('seed demo end-to-end', () => {
   }, 30000);
 });
 
+type DemoBalanceEvent = {
+  date: string;
+  direction: 'debit' | 'credit';
+  accountId: string;
+  amountSen: number;
+  label: string;
+};
+
+function monthsInclusive(startMonth: string, endMonth: string): string[] {
+  const [startYear, startMonthNumber] = startMonth.split('-').map(Number);
+  const [endYear, endMonthNumber] = endMonth.split('-').map(Number);
+  const startIndex = startYear * 12 + startMonthNumber;
+  const endIndex = endYear * 12 + endMonthNumber;
+  const months: string[] = [];
+  for (let index = startIndex; index <= endIndex; index += 1) {
+    const year = Math.floor((index - 1) / 12);
+    const monthNumber = index - year * 12;
+    months.push(`${year}-${String(monthNumber).padStart(2, '0')}`);
+  }
+  return months;
+}
+
+describe('saldo akun demo tidak pernah negatif', () => {
+  it.each([
+    ['2026-12-01', new Date(2026, 11, 1, 12)],
+    ['2026-12-07', new Date(2026, 11, 7, 12)],
+    ['2026-12-24', new Date(2026, 11, 24, 12)],
+    ['2026-12-28', new Date(2026, 11, 28, 12)],
+    ['2027-03-15', new Date(2027, 2, 15, 12)]
+  ] as const)('saldo berjalan dan closing non-negatif untuk seed %s', async (_label, now) => {
+    const dbPath = tempDbPath();
+    await runSeedDemo({ dbPath, now });
+
+    const database = createDatabase(dbPath);
+    try {
+      const { db } = database;
+      const accountRows = db.select().from(accounts).all();
+      const paymentRows = db.select().from(payments).all();
+      const cashRows = db.select().from(cashTransactions).all();
+
+      const events: DemoBalanceEvent[] = [];
+      for (const row of paymentRows) {
+        events.push({
+          date: row.paidOn,
+          direction: 'credit',
+          accountId: row.accountId,
+          amountSen: row.amountSen,
+          label: `payment #${row.id}`
+        });
+      }
+      for (const row of cashRows) {
+        if (row.kind === 'expense') {
+          events.push({
+            date: row.txDate,
+            direction: 'debit',
+            accountId: row.accountId,
+            amountSen: row.amountSen,
+            label: row.description
+          });
+        } else if (row.kind === 'other_income') {
+          events.push({
+            date: row.txDate,
+            direction: 'credit',
+            accountId: row.accountId,
+            amountSen: row.amountSen,
+            label: row.description
+          });
+        } else {
+          events.push({
+            date: row.txDate,
+            direction: 'debit',
+            accountId: row.accountId,
+            amountSen: row.amountSen,
+            label: row.description
+          });
+          if (!row.transferToAccountId) {
+            throw new Error('Transfer demo tanpa akun tujuan.');
+          }
+          events.push({
+            date: row.txDate,
+            direction: 'credit',
+            accountId: row.transferToAccountId,
+            amountSen: row.amountSen,
+            label: row.description
+          });
+        }
+      }
+      events.sort((first, second) => {
+        const byDate = first.date.localeCompare(second.date);
+        if (byDate !== 0) {
+          return byDate;
+        }
+        return (first.direction === 'debit' ? 0 : 1) - (second.direction === 'debit' ? 0 : 1);
+      });
+
+      const runningBalances = new Map(accountRows.map((row) => [row.id, row.openingBalanceSen]));
+      const runningViolations: string[] = [];
+      for (const event of events) {
+        const currentBalance = runningBalances.get(event.accountId);
+        if (currentBalance === undefined) {
+          throw new Error(`Akun demo tidak dikenal: ${event.accountId}.`);
+        }
+        const nextBalance = currentBalance + (event.direction === 'credit' ? event.amountSen : -event.amountSen);
+        runningBalances.set(event.accountId, nextBalance);
+        if (nextBalance < 0) {
+          runningViolations.push(`${event.accountId} ${nextBalance} setelah ${event.label} pada ${event.date}`);
+        }
+      }
+      expect(runningViolations).toEqual([]);
+
+      const opening = readCashOpening(db);
+      const seedMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const ledgerViolations: string[] = [];
+      for (const period of monthsInclusive(opening.month as string, seedMonth)) {
+        const ledger = calculateCashLedger({
+          openingMonth: opening.month as string,
+          period,
+          settings: { billingOpenDay: 25, bookCutoffDay: 24 },
+          accounts: accountRows.map((row) => ({ id: row.id, openingBalanceSen: row.openingBalanceSen })),
+          payments: paymentRows.map((row) => ({ accountId: row.accountId, paidOn: row.paidOn, amountSen: row.amountSen })),
+          cashTransactions: cashRows.map((row) => ({
+            txDate: row.txDate,
+            kind: row.kind,
+            accountId: row.accountId,
+            transferToAccountId: row.transferToAccountId,
+            amountSen: row.amountSen
+          }))
+        });
+        for (const account of ledger.accounts) {
+          if (account.closingBalanceSen < 0) {
+            ledgerViolations.push(`${account.accountId} ${account.closingBalanceSen} pada periode ${period}`);
+          }
+        }
+      }
+      expect(ledgerViolations).toEqual([]);
+    } finally {
+      database.close();
+    }
+  }, 30000);
+});
+
 describe('fixture mutasi demo', () => {
   it('berformat BCA valid dan transaksi non-iuran terfilter dari payload impor', async () => {
     const csv = readFileSync(new URL('../../scripts/demo-data/mutasi-bca-demo.csv', import.meta.url), 'utf8');
