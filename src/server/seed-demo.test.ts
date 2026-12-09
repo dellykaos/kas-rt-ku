@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -188,6 +188,134 @@ describe('validasi target seed demo', () => {
 
   it('menolak target di volume production /data karena CSV sidecar akan ditulis di sana', async () => {
     await expect(runSeedDemo({ dbPath: '/data/demo.db', now: fixedNow })).rejects.toThrow('direktori production');
+  });
+
+  it('menolak --db yang collide dengan basename CSV sebelum membuat database', async () => {
+    const dbPath = tempDbPath('mutasi-bca-demo.csv');
+
+    await expect(runSeedDemo({ dbPath, now: fixedNow })).rejects.toThrow('sama dengan database target');
+    expect(existsSync(dbPath)).toBe(false);
+  });
+
+  it('menolak CSV destination yang collide dengan DB_PATH tanpa mengubah database itu', async () => {
+    const dbPath = tempDbPath('demo.db');
+    const protectedDbPath = join(dirname(dbPath), 'mutasi-bca-demo.csv');
+    const protectedDatabase = createDatabase(protectedDbPath);
+    protectedDatabase.close();
+    const before = readFileSync(protectedDbPath);
+    const previousDbPath = process.env.DB_PATH;
+    process.env.DB_PATH = protectedDbPath;
+
+    try {
+      await expect(runSeedDemo({ dbPath, now: fixedNow })).rejects.toThrow('sama dengan database target atau DB_PATH');
+      expect(readFileSync(protectedDbPath)).toEqual(before);
+      expect(existsSync(dbPath)).toBe(false);
+    } finally {
+      if (previousDbPath === undefined) {
+        delete process.env.DB_PATH;
+      } else {
+        process.env.DB_PATH = previousDbPath;
+      }
+    }
+  });
+
+  it('menolak CSV destination symlink tanpa mengubah database scratch targetnya', async () => {
+    const dbPath = tempDbPath('demo.db');
+    const dir = dirname(dbPath);
+    const csvPath = join(dir, 'mutasi-bca-demo.csv');
+    const protectedDbPath = join(dir, 'protected.db');
+    const protectedDatabase = createDatabase(protectedDbPath);
+    protectedDatabase.close();
+    const before = readFileSync(protectedDbPath);
+    symlinkSync(protectedDbPath, csvPath);
+
+    await expect(runSeedDemo({ dbPath, now: fixedNow })).rejects.toThrow('symlink atau hardlink');
+    expect(readFileSync(protectedDbPath)).toEqual(before);
+    expect(readFileSync(csvPath)).toEqual(before);
+    expect(statSync(csvPath).ino).toBe(statSync(protectedDbPath).ino);
+    expect(existsSync(dbPath)).toBe(false);
+  });
+
+  it('menolak CSV destination hardlink tanpa mengubah database scratch targetnya', async () => {
+    const dbPath = tempDbPath('demo.db');
+    const dir = dirname(dbPath);
+    const csvPath = join(dir, 'mutasi-bca-demo.csv');
+    const protectedDbPath = join(dir, 'protected.db');
+    const protectedDatabase = createDatabase(protectedDbPath);
+    protectedDatabase.close();
+    const before = readFileSync(protectedDbPath);
+    linkSync(protectedDbPath, csvPath);
+
+    await expect(runSeedDemo({ dbPath, now: fixedNow })).rejects.toThrow('symlink atau hardlink');
+    expect(readFileSync(protectedDbPath)).toEqual(before);
+    expect(readFileSync(csvPath)).toEqual(before);
+    expect(statSync(csvPath).ino).toBe(statSync(protectedDbPath).ino);
+    expect(existsSync(dbPath)).toBe(false);
+  });
+
+  it('menolak --db symlink yang menunjuk ke CSV destination walaupun target masih belum ada', async () => {
+    const dbPath = tempDbPath('demo-link.db');
+    const csvPath = join(dirname(dbPath), 'mutasi-bca-demo.csv');
+    symlinkSync(csvPath, dbPath);
+
+    await expect(runSeedDemo({ dbPath, now: fixedNow })).rejects.toThrow('sama dengan database target atau DB_PATH');
+    expect(existsSync(csvPath)).toBe(false);
+  });
+
+  it('menolak DB_PATH symlink yang menjadi alias kanonis CSV destination', async () => {
+    const dbPath = tempDbPath('demo.db');
+    const dir = dirname(dbPath);
+    const csvPath = join(dir, 'mutasi-bca-demo.csv');
+    const dbPathAlias = join(dir, 'dbpath-alias.db');
+    writeFileSync(csvPath, 'csv lama');
+    symlinkSync(csvPath, dbPathAlias);
+    const previousDbPath = process.env.DB_PATH;
+    process.env.DB_PATH = dbPathAlias;
+
+    try {
+      await expect(runSeedDemo({ dbPath, now: fixedNow })).rejects.toThrow('sama dengan database target atau DB_PATH');
+      expect(readFileSync(csvPath, 'utf8')).toBe('csv lama');
+      expect(existsSync(dbPath)).toBe(false);
+    } finally {
+      if (previousDbPath === undefined) {
+        delete process.env.DB_PATH;
+      } else {
+        process.env.DB_PATH = previousDbPath;
+      }
+    }
+  });
+
+  it('menolak DB_PATH hardlink yang berbagi inode dengan CSV destination', async () => {
+    const dbPath = tempDbPath('demo.db');
+    const dir = dirname(dbPath);
+    const csvPath = join(dir, 'mutasi-bca-demo.csv');
+    const dbPathAlias = join(dir, 'dbpath-alias.db');
+    writeFileSync(csvPath, 'csv lama');
+    linkSync(csvPath, dbPathAlias);
+    const previousDbPath = process.env.DB_PATH;
+    process.env.DB_PATH = dbPathAlias;
+
+    try {
+      await expect(runSeedDemo({ dbPath, now: fixedNow })).rejects.toThrow('sama dengan database target atau DB_PATH');
+      expect(readFileSync(csvPath, 'utf8')).toBe('csv lama');
+      expect(statSync(csvPath).ino).toBe(statSync(dbPathAlias).ino);
+      expect(existsSync(dbPath)).toBe(false);
+    } finally {
+      if (previousDbPath === undefined) {
+        delete process.env.DB_PATH;
+      } else {
+        process.env.DB_PATH = previousDbPath;
+      }
+    }
+  });
+
+  it('menolak CSV destination yang sudah berupa direktori sebelum membuat database', async () => {
+    const dbPath = tempDbPath('demo.db');
+    const csvPath = join(dirname(dbPath), 'mutasi-bca-demo.csv');
+    mkdirSync(csvPath);
+
+    await expect(runSeedDemo({ dbPath, now: fixedNow })).rejects.toThrow('bukan file reguler');
+    expect(existsSync(dbPath)).toBe(false);
   });
 });
 

@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { realpathSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { lstatSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
@@ -111,15 +111,24 @@ function normalizePathForComparison(path: string): string {
   return resolve(path).replace(/\\/g, '/');
 }
 
-function canonicalPathForComparison(path: string): string {
+function canonicalPathForComparison(path: string, seenSymlinks: readonly string[] = []): string {
+  const normalized = normalizePathForComparison(path);
   try {
-    return normalizePathForComparison(realpathSync(path));
+    return normalizePathForComparison(realpathSync(normalized));
   } catch {
-    const parent = dirname(path);
+    const linkStat = lstatIfExists(normalized);
+    if (linkStat?.isSymbolicLink() && !seenSymlinks.includes(normalized)) {
+      const linkTarget = readlinkSync(normalized);
+      return canonicalPathForComparison(
+        resolve(dirname(normalized), linkTarget),
+        [...seenSymlinks, normalized]
+      );
+    }
+    const parent = dirname(normalized);
     try {
-      return normalizePathForComparison(join(realpathSync(parent), basename(path)));
+      return normalizePathForComparison(join(realpathSync(parent), basename(normalized)));
     } catch {
-      return normalizePathForComparison(path);
+      return normalized;
     }
   }
 }
@@ -141,6 +150,22 @@ function statIfExists(path: string): ReturnType<typeof statSync> | undefined {
   }
 }
 
+function lstatIfExists(path: string): ReturnType<typeof lstatSync> | undefined {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+function sameFileIdentity(firstPath: string, secondPath: string): boolean {
+  return canonicalPathForComparison(firstPath).toLowerCase() === canonicalPathForComparison(secondPath).toLowerCase()
+    || isSameExistingFile(firstPath, secondPath);
+}
+
 function pathInside(parentPath: string, childPath: string): boolean {
   const parent = canonicalPathForComparison(parentPath).toLowerCase();
   const child = canonicalPathForComparison(childPath).toLowerCase();
@@ -158,6 +183,36 @@ function assertSafeDemoMutasiCsvPath(csvPath: string): void {
   const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
   if (pathInside(repoRoot, csvPath) && !pathInside(join(repoRoot, 'data'), csvPath)) {
     throw new Error('Seed demo menolak menulis CSV mutasi ke dalam tree repo di luar data/ yang di-gitignore.');
+  }
+}
+
+function assertSafeDemoMutasiCsvDestination(csvPath: string, dbPath: string, env: EnvWithDbPath): void {
+  if (sameFileIdentity(csvPath, dbPath)) {
+    throw new Error('Seed demo menolak path CSV yang sama dengan database target atau DB_PATH.');
+  }
+  if (env.DB_PATH && sameFileIdentity(csvPath, resolve(env.DB_PATH))) {
+    throw new Error('Seed demo menolak path CSV yang sama dengan database target atau DB_PATH.');
+  }
+  const destinationStat = lstatIfExists(csvPath);
+  if (destinationStat?.isSymbolicLink() || (destinationStat?.isFile() && destinationStat.nlink > 1)) {
+    throw new Error('Seed demo menolak menulis CSV mutasi ke destination symlink atau hardlink.');
+  }
+  if (destinationStat && !destinationStat.isFile()) {
+    throw new Error('Seed demo menolak menulis CSV mutasi karena destination bukan file reguler.');
+  }
+}
+
+function writeDemoMutasiCsvAtomic(csvPath: string, csv: string): void {
+  const tempPath = join(
+    dirname(csvPath),
+    `.${basename(csvPath)}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`
+  );
+  try {
+    writeFileSync(tempPath, csv, { encoding: 'utf8', flag: 'wx' });
+    renameSync(tempPath, csvPath);
+  } catch (error) {
+    rmSync(tempPath, { force: true });
+    throw error;
   }
 }
 
@@ -337,6 +392,7 @@ export async function runSeedDemo(options: SeedDemoOptions): Promise<SeedDemoSum
   assertSafeSeedTarget(dbPath, process.env);
   const mutasiCsvPath = demoMutasiCsvPath(dbPath);
   assertSafeDemoMutasiCsvPath(mutasiCsvPath);
+  assertSafeDemoMutasiCsvDestination(mutasiCsvPath, dbPath, process.env);
   const database = createDatabase(dbPath);
   try {
     const db = database.db;
@@ -586,7 +642,7 @@ export async function runSeedDemo(options: SeedDemoOptions): Promise<SeedDemoSum
       db.insert(settings).values({ key: 'demo_mode', value: '1' }).run();
     }
 
-    writeFileSync(mutasiCsvPath, buildDemoMutasiCsv(seedNow), 'utf8');
+    writeDemoMutasiCsvAtomic(mutasiCsvPath, buildDemoMutasiCsv(seedNow));
 
     return {
       householdCount: demoHouseholds.length,
