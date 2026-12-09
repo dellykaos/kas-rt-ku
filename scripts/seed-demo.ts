@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { realpathSync, statSync } from 'node:fs';
+import { realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
@@ -24,6 +24,7 @@ import {
 import { bookMonth } from '../src/shared/domain.js';
 import { demoCashExpenses, demoOtherIncome, demoTransfer } from './demo-data/cash-expenses.js';
 import { demoHouseholds, type DemoHousehold } from './demo-data/households.js';
+import { buildDemoMutasiCsv } from './demo-data/mutasi-bca.js';
 
 export const demoPassphrase = 'demo-kasrt';
 const monthlyFeeSen = 20_000_000;
@@ -50,6 +51,7 @@ export type SeedDemoSummary = {
   paymentCount: number;
   expenseCount: number;
   reminderCount: number;
+  mutasiCsvPath: string;
 };
 
 export function parseSeedDemoArgs(args: readonly string[], env: EnvWithDbPath = process.env): SeedDemoCliArgs {
@@ -136,6 +138,26 @@ function statIfExists(path: string): ReturnType<typeof statSync> | undefined {
       return undefined;
     }
     throw error;
+  }
+}
+
+function pathInside(parentPath: string, childPath: string): boolean {
+  const parent = canonicalPathForComparison(parentPath).toLowerCase();
+  const child = canonicalPathForComparison(childPath).toLowerCase();
+  return child === parent || child.startsWith(`${parent}/`);
+}
+
+function demoMutasiCsvPath(dbPath: string): string {
+  return join(dirname(resolve(dbPath)), 'mutasi-bca-demo.csv');
+}
+
+function assertSafeDemoMutasiCsvPath(csvPath: string): void {
+  if (pathInside('/data', csvPath)) {
+    throw new Error('Seed demo menolak menulis CSV mutasi ke direktori production /data.');
+  }
+  const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+  if (pathInside(repoRoot, csvPath) && !pathInside(join(repoRoot, 'data'), csvPath)) {
+    throw new Error('Seed demo menolak menulis CSV mutasi ke dalam tree repo di luar data/ yang di-gitignore.');
   }
 }
 
@@ -313,6 +335,8 @@ export async function runSeedDemo(options: SeedDemoOptions): Promise<SeedDemoSum
   const force = options.force ?? false;
   const dbPath = resolve(options.dbPath);
   assertSafeSeedTarget(dbPath, process.env);
+  const mutasiCsvPath = demoMutasiCsvPath(dbPath);
+  assertSafeDemoMutasiCsvPath(mutasiCsvPath);
   const database = createDatabase(dbPath);
   try {
     const db = database.db;
@@ -562,11 +586,14 @@ export async function runSeedDemo(options: SeedDemoOptions): Promise<SeedDemoSum
       db.insert(settings).values({ key: 'demo_mode', value: '1' }).run();
     }
 
+    writeFileSync(mutasiCsvPath, buildDemoMutasiCsv(seedNow), 'utf8');
+
     return {
       householdCount: demoHouseholds.length,
       paymentCount,
       expenseCount: demoCashExpenses.length,
-      reminderCount
+      reminderCount,
+      mutasiCsvPath
     };
   } finally {
     database.close();
@@ -578,6 +605,7 @@ async function main(): Promise<void> {
     const args = parseSeedDemoArgs(process.argv.slice(2));
     const summary = await runSeedDemo(args);
     console.log(`Seed demo selesai di ${args.dbPath}: ${summary.householdCount} kavling, ${summary.paymentCount} pembayaran, ${summary.expenseCount} pengeluaran, ${summary.reminderCount} catatan WA.`);
+    console.log(`CSV mutasi demo: ${summary.mutasiCsvPath}`);
     console.log(`Passphrase demo: ${demoPassphrase}`);
   } catch (error) {
     console.error(`Seed demo gagal: ${error instanceof Error ? error.message : String(error)}`);

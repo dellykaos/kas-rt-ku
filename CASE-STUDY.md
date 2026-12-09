@@ -41,7 +41,7 @@ Nominal disimpan sebagai integer sen. Penulisan penting memakai idempotency key,
 
 ### Mode demo untuk portofolio
 
-Demo tidak memakai data warga nyata. Script `pnpm seed:demo` mengisi SQLite terpisah dengan 46 kavling fiktif, pembayaran, pengeluaran, log pengingat, dan fixture CSV fiktif. Database hasil seed membawa flag `demo_mode`; UI menampilkan banner bahwa seluruh data fiktif pada layar login dan setelah login.
+Demo tidak memakai data warga nyata. Script `pnpm seed:demo` mengisi SQLite terpisah dengan 46 kavling fiktif, pembayaran, pengeluaran, log pengingat, dan CSV mutasi fiktif yang tanggalnya mengikuti tanggal seed. Database hasil seed membawa flag `demo_mode`; UI menampilkan banner bahwa seluruh data fiktif pada layar login dan setelah login.
 
 Seed sengaja dibuat lewat API aplikasi, bukan SQL mentah, supaya validasi, kode unik, alokasi pembayaran, dan guard yang diuji adalah jalur produksi yang sama.
 
@@ -55,7 +55,7 @@ Setelah M0 selesai, bagian ini akan membandingkan baseline tersebut dengan pemak
 
 - Masuk dengan passphrase demo yang tercantum di README.
 - Melihat variasi status kavling, pembayaran, tunggakan, dan log pengingat.
-- Mengimpor `scripts/demo-data/mutasi-bca-demo.csv` untuk melihat transaksi non-iuran terbuang oleh filter privasi.
+- Mengimpor `data/mutasi-bca-demo.csv` yang dibuat `pnpm seed:demo` untuk melihat transaksi non-iuran terbuang oleh filter privasi.
 - Membandingkan laporan kas dengan transaksi pengeluaran, pemasukan lain, dan pindah dana yang ada di dataset demo.
 
 ## Pertanyaan terbuka

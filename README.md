@@ -52,7 +52,7 @@ Nominal uang disimpan sebagai integer sen, bukan float. Operasi penulisan pentin
 
 ## Menjalankan mode demo
 
-Mode demo memakai database SQLite terpisah berisi 46 kavling fiktif, transaksi fiktif, dan fixture mutasi fiktif. Tidak ada data warga nyata.
+Mode demo memakai database SQLite terpisah berisi 46 kavling fiktif dan transaksi fiktif. Script seed juga membuat CSV mutasi fiktif yang tanggalnya mengikuti tanggal seed. Tidak ada data warga nyata.
 
 Dari root repo:
 
@@ -70,7 +70,7 @@ demo-kasrt
 
 Saat database memiliki flag demo, aplikasi menampilkan banner “Mode demo: seluruh data fiktif. Passphrase demo ada di README.” di layar login dan layar setelah login. Passphrase tidak ditulis di klien; banner hanya mengarahkan pembaca ke README.
 
-Untuk mencoba alur impor, gunakan fixture fiktif `scripts/demo-data/mutasi-bca-demo.csv`. Fixture itu memakai rekening `1234567890` a.n. `BENDAHARA CONTOH` dan berisi transaksi non-iuran yang seharusnya terbuang oleh filter privasi.
+Untuk mencoba alur impor, gunakan CSV fiktif yang dibuat oleh seed di `./data/mutasi-bca-demo.csv` (path yang sama juga dicetak oleh perintah `pnpm seed:demo`; untuk `--db` di lokasi lain, CSV ditulis di direktori yang sama dengan database). File itu memakai rekening `1234567890` a.n. `BENDAHARA CONTOH` dan berisi transaksi non-iuran yang seharusnya terbuang oleh filter privasi. Jalankan ulang seed dengan `--force` bila file demo perlu diperbarui mengikuti tanggal hari ini.
 
 Untuk mengosongkan dan mengisi ulang database demo:
 
@@ -78,7 +78,7 @@ Untuk mengosongkan dan mengisi ulang database demo:
 pnpm seed:demo -- --db ./data/demo.db --force
 ```
 
-`--force` hanya untuk file database demo. Script menolak path production `data/kas-rt.db`, path `/data/kas-rt.db`, dan path yang sama dengan `DB_PATH` walaupun `--force` diberikan. Tidak ada tombol reset demo di UI.
+`--force` hanya untuk file database demo. Script menolak path production `data/kas-rt.db`, path `/data/kas-rt.db`, target di volume production `/data`, dan path yang sama dengan `DB_PATH` walaupun `--force` diberikan. Tidak ada tombol reset demo di UI.
 
 Flag `demo_mode` sengaja tidak menjadi pengaturan yang bisa diubah lewat API: `GET /settings` tidak membawanya dan `PUT /settings` menolaknya. Saat ini aplikasi tidak memiliki endpoint ganti passphrase; bila endpoint itu ditambahkan nanti, endpoint tersebut harus menolak perubahan saat mode demo aktif.
 
