@@ -3,7 +3,7 @@
 Seluruh data di direktori ini fiktif dan hanya untuk mode demo portofolio.
 
 - Passphrase demo: `demo-kasrt`
-- Rekening fixture: `1234567890` a.n. `BENDAHARA CONTOH`
+- Rekening CSV mutasi fiktif: `1234567890` a.n. `BENDAHARA CONTOH`
 - Prefix nomor WA fiktif: `62812000000xx`
 
 Jalankan dari root repo:
@@ -13,4 +13,6 @@ pnpm seed:demo -- --db ./data/demo.db
 DB_PATH=./data/demo.db pnpm dev
 ```
 
-Gunakan `--force` hanya untuk database demo yang boleh dibuang dan di-seed ulang. Script menolak path production `data/kas-rt.db` dan path yang sama dengan `DB_PATH` walaupun `--force` diberikan.
+Seed menulis CSV mutasi fiktif ke `./data/mutasi-bca-demo.csv` (atau direktori yang sama dengan `--db`). File ini tidak disimpan di repo karena tanggalnya dibangkitkan mengikuti tanggal seed; gunakan file itu untuk mencoba alur impor.
+
+Gunakan `--force` hanya untuk database demo yang boleh dibuang dan di-seed ulang. Script menolak path production `data/kas-rt.db`, target di volume production `/data`, dan path yang sama dengan `DB_PATH` walaupun `--force` diberikan.
