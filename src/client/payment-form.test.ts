@@ -119,8 +119,8 @@ describe('bukti bayar WA', () => {
       }
     });
 
-    expect(result.status).toBe('opened');
-    expect(result.logFailed).toBe(false);
+    expect(result).toMatchObject({ status: 'opened', logFailed: false, popupBlocked: false, popupUncertain: false });
+    expect(tab.opener).toBeNull();
     expect(events[0]).toBe('blank');
     expect(events.indexOf('log:7:true')).toBeGreaterThan(events.indexOf('blank'));
     expect(events.findIndex((event) => event.startsWith('url:https://wa.me/'))).toBeGreaterThan(events.indexOf('log:7:true'));
@@ -140,7 +140,7 @@ describe('bukti bayar WA', () => {
       }
     });
 
-    expect(result).toMatchObject({ status: 'opened', logFailed: true, popupBlocked: false });
+    expect(result).toMatchObject({ status: 'opened', logFailed: true, popupBlocked: false, popupUncertain: false });
     expect(events.findIndex((event) => event.startsWith('url:https://wa.me/'))).toBeGreaterThan(events.indexOf('log'));
   });
 
@@ -163,7 +163,7 @@ describe('bukti bayar WA', () => {
       }
     });
 
-    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true });
+    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true, popupUncertain: false });
     expect(events).toEqual(['blank', 'log']);
     expect(events.some((event) => event.startsWith('url:https://wa.me/'))).toBe(false);
   });
@@ -191,11 +191,11 @@ describe('bukti bayar WA', () => {
       }
     });
 
-    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true });
+    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true, popupUncertain: false });
     expect(events.indexOf('navigation-failed')).toBeGreaterThan(events.indexOf('log'));
   });
 
-  it('melaporkan popup blocked hanya setelah log dicoba', async () => {
+  it('melaporkan fallback null sebagai uncertain hanya setelah log dicoba', async () => {
     const events: string[] = [];
 
     const result = await logReceiptThenOpen(paymentForReceipt(), {
@@ -212,8 +212,127 @@ describe('bukti bayar WA', () => {
       }
     });
 
-    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true, logFailed: false });
+    expect(result).toMatchObject({ status: 'uncertain', popupBlocked: false, popupUncertain: true, logFailed: false });
     expect(events).toEqual(['blank-null', 'log', 'fallback-null']);
+  });
+
+  it('melaporkan fallback null dengan log gagal sebagai uncertain tanpa kegagalan pasti', async () => {
+    const events: string[] = [];
+
+    const result = await logReceiptThenOpen(paymentForReceipt(), {
+      openBlank: () => {
+        events.push('blank-null');
+        return null;
+      },
+      openUrl: () => {
+        events.push('fallback-null');
+        return null;
+      },
+      logReceipt: async () => {
+        events.push('log-failed');
+        throw new Error('server fiktif gagal');
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'uncertain', popupBlocked: false, popupUncertain: true, logFailed: true });
+    expect(events).toEqual(['blank-null', 'log-failed', 'fallback-null']);
+  });
+
+  it('melaporkan fallback yang mengembalikan tab tertutup sebagai blocked', async () => {
+    const events: string[] = [];
+    const closedFallbackTab = { ...fakeReceiptTab(events), closed: true };
+
+    const result = await logReceiptThenOpen(paymentForReceipt(), {
+      openBlank: () => {
+        events.push('blank-null');
+        return null;
+      },
+      openUrl: () => {
+        events.push('fallback-closed');
+        return closedFallbackTab;
+      },
+      logReceipt: async () => {
+        events.push('log');
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true, popupUncertain: false, logFailed: false });
+    expect(events).toEqual(['blank-null', 'log', 'fallback-closed']);
+  });
+
+  it('melaporkan fallback yang focus-nya melempar error sebagai blocked', async () => {
+    const events: string[] = [];
+    const throwingFocusTab: ReceiptTab = {
+      location: { href: '' },
+      focus: () => {
+        events.push('focus-failed');
+        throw new Error('focus fiktif gagal');
+      }
+    };
+
+    const result = await logReceiptThenOpen(paymentForReceipt(), {
+      openBlank: () => {
+        events.push('blank-null');
+        return null;
+      },
+      openUrl: () => {
+        events.push('fallback-focus-throws');
+        return throwingFocusTab;
+      },
+      logReceipt: async () => {
+        events.push('log');
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true, popupUncertain: false, logFailed: false });
+    expect(events).toEqual(['blank-null', 'log', 'fallback-focus-throws', 'focus-failed']);
+  });
+
+  it('melaporkan fallback yang mengembalikan tab terbuka sebagai opened', async () => {
+    const events: string[] = [];
+    const fallbackTab = fakeReceiptTab(events);
+
+    const result = await logReceiptThenOpen(paymentForReceipt(), {
+      openBlank: () => {
+        events.push('blank-null');
+        return null;
+      },
+      openUrl: (url) => {
+        events.push(`fallback:${url.startsWith('https://wa.me/')}`);
+        return fallbackTab;
+      },
+      logReceipt: async () => {
+        events.push('log');
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'opened', popupBlocked: false, popupUncertain: false, logFailed: false });
+    expect(events).toEqual(['blank-null', 'log', 'fallback:true', 'focus']);
+  });
+
+  it('mempertahankan blocked dengan log gagal bila tab reservasi ditutup selama log', async () => {
+    const events: string[] = [];
+    const tab = fakeReceiptTab(events) as ReceiptTab & { closed?: boolean };
+
+    const result = await logReceiptThenOpen(paymentForReceipt(), {
+      openBlank: () => {
+        events.push('blank');
+        return tab;
+      },
+      openUrl: () => {
+        events.push('open-url-fallback');
+        return null;
+      },
+      logReceipt: async () => {
+        events.push('log-failed');
+        tab.closed = true;
+        throw new Error('server fiktif gagal');
+      }
+    });
+
+    expect(result).toMatchObject({ status: 'blocked', popupBlocked: true, popupUncertain: false, logFailed: true });
+    expect(events).toEqual(['blank', 'log-failed']);
+    expect(events.some((event) => event.startsWith('url:https://wa.me/'))).toBe(false);
   });
 
   it('tidak mencatat atau membuka tab untuk pembayaran tanpa WA valid', async () => {
