@@ -200,13 +200,18 @@ export default function PaymentsPage() {
 
       const noteParts: string[] = [];
       if (outcome.logFailed) {
-        noteParts.push('Catatan bukti bayar gagal disimpan, tetapi WhatsApp tetap dibuka.');
+        noteParts.push(outcome.status === 'opened'
+          ? 'Catatan bukti bayar gagal disimpan, tetapi WhatsApp tetap dibuka.'
+          : 'Catatan bukti bayar gagal disimpan.');
+      }
+      if (outcome.popupUncertain) {
+        noteParts.push('WhatsApp mungkin sudah terbuka di tab baru. Jika tab baru tidak muncul, gunakan tautan Buka WA manual.');
       }
       if (outcome.popupBlocked) {
         noteParts.push('WhatsApp tidak terbuka di tab baru. Gunakan tautan Buka WA manual.');
-        if (outcome.draft) {
-          setManualReceiptUrls((current) => ({ ...current, [payment.id]: outcome.draft?.wa_url ?? '' }));
-        }
+      }
+      if ((outcome.popupUncertain || outcome.popupBlocked) && outcome.draft) {
+        setManualReceiptUrls((current) => ({ ...current, [payment.id]: outcome.draft?.wa_url ?? '' }));
       }
       if (noteParts.length > 0) {
         setReceiptNotes((current) => ({ ...current, [payment.id]: noteParts.join(' ') }));

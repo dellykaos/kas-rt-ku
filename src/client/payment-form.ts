@@ -112,9 +112,10 @@ function receiptTabIsOpen(tab: ReceiptTab | null): tab is ReceiptTab {
 }
 
 export type ReceiptClickResult = {
-  status: 'unavailable' | 'opened' | 'blocked';
+  status: 'unavailable' | 'opened' | 'uncertain' | 'blocked';
   logFailed: boolean;
   popupBlocked: boolean;
+  popupUncertain: boolean;
   draft: ReceiptDraft | null;
 };
 
@@ -125,7 +126,7 @@ export async function logReceiptThenOpen(payment: Parameters<typeof receiptDraft
 }): Promise<ReceiptClickResult> {
   const draft = receiptDraftForPayment(payment);
   if (!draft) {
-    return { status: 'unavailable', logFailed: false, popupBlocked: false, draft: null };
+    return { status: 'unavailable', logFailed: false, popupBlocked: false, popupUncertain: false, draft: null };
   }
 
   const reservedTab = deps.openBlank();
@@ -142,15 +143,17 @@ export async function logReceiptThenOpen(payment: Parameters<typeof receiptDraft
 
   if (reservedTab) {
     const opened = navigateReservedReceiptTab(reservedTab, draft.wa_url);
-    return { status: opened ? 'opened' : 'blocked', logFailed, popupBlocked: !opened, draft };
+    return { status: opened ? 'opened' : 'blocked', logFailed, popupBlocked: !opened, popupUncertain: false, draft };
   }
 
   const fallbackTab = deps.openUrl(draft.wa_url);
-  const popupBlocked = !receiptTabIsOpen(fallbackTab);
+  const popupUncertain = fallbackTab === null;
+  const popupBlocked = fallbackTab !== null && !receiptTabIsOpen(fallbackTab);
   return {
-    status: popupBlocked ? 'blocked' : 'opened',
+    status: popupUncertain ? 'uncertain' : popupBlocked ? 'blocked' : 'opened',
     logFailed,
     popupBlocked,
+    popupUncertain,
     draft
   };
 }
