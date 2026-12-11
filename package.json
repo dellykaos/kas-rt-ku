@@ -8,7 +8,7 @@
     "start": "node dist/server/index.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.scripts.json --noEmit",
     "db:generate": "drizzle-kit generate",
     "test:e2e": "playwright test",
     "seed:demo": "tsx scripts/seed-demo.ts"
@@ -34,11 +34,13 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
     "drizzle-kit": "0.31.11",
+    "fast-xml-parser": "5.12.1",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
     "vite": "8.4.0",
     "vite-plugin-pwa": "2.0.0",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "yauzl": "3.4.0"
   },
   "type": "module",
   "private": true
