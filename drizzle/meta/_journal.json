@@ -50,6 +50,13 @@
       "when": 1796483264191,
       "tag": "0006_outstanding_white_tiger",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797012830220,
+      "tag": "0007_broad_maverick",
+      "breakpoints": true
     }
   ]
 }

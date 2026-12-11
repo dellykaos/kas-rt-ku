@@ -7,7 +7,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { join } from 'node:path';
 import type { AppDatabase } from './db/index.js';
-import { accounts, bankImports, bankTxMatches, households, householdStatusChanges, paymentAllocations, payments, senderAliases, sessions, settings, users, waReminders } from './db/schema.js';
+import { accounts, bankImports, bankTxMatches, households, householdMonthlyHistory, householdStatusChanges, paymentAllocations, payments, senderAliases, sessions, settings, users, waReminders } from './db/schema.js';
 import { allocatePayment, arrearsFor, billingCycleForDate, bookMonth, compareHouseholdLabels, isValidDate, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
 import { normalizeSenderName } from '../shared/bca.js';
 import { reminderMessage, waUrl } from '../shared/wa-reminder.js';
@@ -167,6 +167,26 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
     return c.json(listHouseholds(db));
   });
 
+  api.get('/households/:id/history', (c) => {
+    const household = findHousehold(db, c.req.param('id'));
+    if (!household) {
+      return c.json({ error: 'Kavling tidak ditemukan.' }, 404);
+    }
+    const rows = db.select().from(householdMonthlyHistory)
+      .where(eq(householdMonthlyHistory.householdId, household.id))
+      .orderBy(asc(householdMonthlyHistory.billMonth))
+      .all();
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      household_id: household.id,
+      label: 'riwayat dari rekap, bukan kas',
+      history: rows.map((row) => ({
+        bill_month: row.billMonth,
+        semantic_status: row.semanticStatus
+      }))
+    });
+  });
+
   api.post('/households', async (c) => {
     const body = await parseJson(c.req.raw);
     const input = householdInputFromBody(body);
@@ -230,6 +250,12 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       .get();
     if (hasWaReminder) {
       return c.json({ error: 'Kavling yang sudah memiliki catatan pengingat WA tidak dapat dihapus.' }, 400);
+    }
+    const hasMonthlyHistory = db.select({ id: householdMonthlyHistory.id }).from(householdMonthlyHistory)
+      .where(eq(householdMonthlyHistory.householdId, household.id))
+      .get();
+    if (hasMonthlyHistory) {
+      return c.json({ error: 'Kavling yang sudah memiliki riwayat rekap tidak dapat dihapus.' }, 400);
     }
     db.delete(households).where(eq(households.id, household.id)).run();
     return c.json({ ok: true });

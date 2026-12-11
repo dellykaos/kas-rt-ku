@@ -115,6 +115,19 @@ describe('database foundation', () => {
     }
   });
 
+
+  it('menyediakan tabel riwayat additive tanpa kolom uang, tanggal bayar, metode, akun, narasi, atau hardship', () => {
+    const { sqlite, close } = createDatabase(':memory:');
+    const tables = sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('household_import_batches', 'household_monthly_history') ORDER BY name").all() as { name: string }[];
+    expect(tables.map((row) => row.name)).toEqual(['household_import_batches', 'household_monthly_history']);
+    const columns = sqlite.prepare("PRAGMA table_info(household_monthly_history)").all() as { name: string }[];
+    expect(columns.map((row) => row.name)).toEqual(['id', 'household_id', 'bill_month', 'semantic_status', 'batch_id', 'provenance_ref', 'created_at']);
+    expect(JSON.stringify(columns).toLowerCase()).not.toMatch(/amount|paid_on|method|account|note|hardship/);
+    const unique = sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'household_monthly_history_household_month_unique'").get();
+    expect(unique).toBeTruthy();
+    close();
+  });
+
 });
 
 describe('migrasi kas dari database M2', () => {
