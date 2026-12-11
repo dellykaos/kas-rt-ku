@@ -6,6 +6,7 @@ import SummaryPage from './SummaryPage';
 import {
   arrearsBarPercent,
   cashBarHeightPercent,
+  cashBalanceSparklinePoints,
   cashChartMaxSen,
   cashDayAriaLabel,
   expenseSharePercent,
@@ -99,6 +100,17 @@ describe('cash summary helpers', () => {
     expect(cashBarHeightPercent(250_000_000, 500_000_000)).toBe(50);
     expect(cashBarHeightPercent(1, 500_000_000)).toBe(4);
     expect(cashBarHeightPercent(0, 500_000_000)).toBe(0);
+  });
+
+
+  it('membuat sparkline saldo dari saldo awal dan mutasi harian yang sudah terjadi', () => {
+    const points = cashBalanceSparklinePoints(daily, 400_000_000, 110, 40);
+    expect(points).toBe('2,36 108,6');
+  });
+
+  it('menghasilkan garis datar yang valid saat saldo tidak berubah atau hanya ada satu hari', () => {
+    expect(cashBalanceSparklinePoints([daily[0]], 400_000_000, 110, 40)).toBe('2,20 108,20');
+    expect(cashBalanceSparklinePoints(daily.slice(2), 400_000_000, 110, 40)).toBe('');
   });
 
   it('membedakan label tanggal observed dan not_yet untuk pembaca layar', () => {
