@@ -32,7 +32,8 @@ test('halaman Rumah menampilkan pesan guard saat kavling punya catatan pengingat
   expect(reminder.status()).toBe(201);
 
   const listResponse = page.waitForResponse((response) => response.url().includes('/api/households') && response.ok());
-  await page.getByRole('button', { name: 'Rumah', exact: true }).click();
+  await page.getByRole('button', { name: 'Lainnya', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Rumah', exact: true }).click();
   await listResponse;
   const card = page.locator('.household-card', { hasText: 'Kepala Fiktif 45' });
   await expect(card).toBeVisible();

@@ -29,7 +29,8 @@ test('banner demo mengikuti flag setup pada layar login dan setelah login', asyn
   await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
   await expect(banner).toBeVisible();
 
-  await page.getByRole('button', { name: 'Rumah', exact: true }).click();
+  await page.getByRole('button', { name: 'Lainnya', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Rumah', exact: true }).click();
   await expect(banner).toBeVisible();
 });
 
@@ -52,16 +53,15 @@ test('banner demo desktop berada di atas konten dan terlihat tanpa scroll', asyn
 
   const bannerBox = await banner.boundingBox();
   const mainBox = await page.locator('.page-canvas').boundingBox();
-  const navBox = await page.locator('.bottom-nav').boundingBox();
+  const sideBox = await page.locator('.side-nav').boundingBox();
   expect(bannerBox).not.toBeNull();
   expect(mainBox).not.toBeNull();
-  expect(navBox).not.toBeNull();
-  if (!bannerBox || !mainBox || !navBox) {
+  expect(sideBox).not.toBeNull();
+  if (!bannerBox || !mainBox || !sideBox) {
     throw new Error('Bounding box layout demo tidak tersedia.');
   }
 
-  expect(bannerBox.width).toBeGreaterThan(1000);
   expect(bannerBox.y + bannerBox.height).toBeLessThanOrEqual(mainBox.y);
-  expect(bannerBox.y + bannerBox.height).toBeLessThanOrEqual(navBox.y);
   expect(bannerBox.y + bannerBox.height).toBeLessThanOrEqual(800);
+  expect(sideBox.x + sideBox.width).toBeLessThanOrEqual(bannerBox.x);
 });

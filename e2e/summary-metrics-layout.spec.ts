@@ -64,6 +64,17 @@ type CellBox = { left: number; right: number; top: number; bottom: number; scrol
 test('metrik saldo dan saldo akun tidak overlap atau terpotong di semua breakpoint', async ({ page, context }) => {
   await ensureCashOpening(context);
   await seedMetricTransactions(context);
+  const household = await context.request.post(`${baseUrl}/api/households`, {
+    data: {
+      house_number: 88,
+      house_letter: '',
+      head_name: 'Kepala Fiktif 88',
+      wa_phone: null,
+      billing_start_month: '2026-01',
+      opening_arrears_months: 2
+    }
+  });
+  expect([200, 201, 400], await household.text()).toContain(household.status());
   await authenticate(page);
   await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
 
@@ -88,7 +99,9 @@ test('metrik saldo dan saldo akun tidak overlap atau terpotong di semua breakpoi
         };
       };
       const metricCells = Array.from(document.querySelectorAll('.summary-cash-metrics > div')).map(box);
-      const accountCells = Array.from(document.querySelectorAll('.summary-account-card')).map(box);
+      const accountCells = Array.from(document.querySelectorAll('.summary-accounts-table tbody td'))
+        .filter((el) => el.getBoundingClientRect().width > 0)
+        .map(box);
       return { metricCells, accountCells };
     })) as { metricCells: CellBox[]; accountCells: CellBox[] };
 
@@ -97,6 +110,7 @@ test('metrik saldo dan saldo akun tidak overlap atau terpotong di semua breakpoi
     }
     for (const cell of cells.accountCells) {
       expect(cell.textRight, `saldo akun overflow di ${width}px: ${JSON.stringify(cell)}`).toBeLessThanOrEqual(cell.right + 1);
+      expect(cell.scrollW, `saldo akun terpotong di ${width}px: ${JSON.stringify(cell)}`).toBeLessThanOrEqual(cell.clientW + 1);
     }
 
     const rows = new Map<number, CellBox[]>();
@@ -114,6 +128,6 @@ test('metrik saldo dan saldo akun tidak overlap atau terpotong di semua breakpoi
       }
     }
 
-    await page.screenshot({ path: `test-results/metrics-${width}.png`, fullPage: false });
+    await page.screenshot({ path: `test-results/metrics-${width}.png`, fullPage: true });
   }
 });

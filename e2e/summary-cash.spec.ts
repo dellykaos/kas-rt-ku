@@ -78,14 +78,14 @@ test('modul kas tampil di Ringkasan dengan grafik, akun, transaksi, dan pencaria
   await authenticate(page);
 
   await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
-  await expect(page.getByText('Saldo awal', { exact: true })).toBeVisible();
-  await expect(page.getByText('Masuk', { exact: true }).first()).toBeVisible();
-  await expect(page.getByText('Keluar', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Saldo awal', { exact: true }).first()).toBeVisible();
+  await expect(page.locator('.summary-cash-metrics').getByText('Masuk', { exact: true })).toBeVisible();
+  await expect(page.locator('.summary-cash-metrics').getByText('Keluar', { exact: true })).toBeVisible();
 
   await expect(page.getByRole('heading', { name: 'Transaksi terakhir' })).toBeVisible();
   await expect(page.getByText('Pemasukan lain').first()).toBeVisible();
 
-  await expect(page.getByLabel('Rekening BCA', { exact: false }).first()).toBeVisible();
+  await expect(page.locator('.summary-accounts-table .summary-account-label', { hasText: 'Rekening BCA' })).toBeVisible();
 
   const details = page.locator('.summary-chart-details summary');
   await details.click();
@@ -156,24 +156,92 @@ test('tautan ringkasan berpindah halaman dan urutan modul mobile sesuai handoff'
 
   const order = await page.evaluate(() => {
     const yOf = (el: Element | null) => (el ? el.getBoundingClientRect().top + window.scrollY : null);
-    const heading = (text: string) =>
-      Array.from(document.querySelectorAll('h2')).find((el) => el.textContent?.trim() === text) ?? null;
     return {
-      accounts: yOf(document.querySelector('.summary-account-cards')),
-      recent: yOf(heading('Transaksi terakhir')),
-      expenses: yOf(heading('Rincian pengeluaran')),
-      coverage: yOf(heading('Cakupan iuran')),
-      arrears: yOf(heading('Tunggakan terbesar'))
+      duesKpi: yOf(document.querySelector('.summary-kpi-dues')),
+      cashKpi: yOf(document.querySelector('.summary-kpi-cash')),
+      arrearsKpi: yOf(document.querySelector('.summary-kpi-arrears')),
+      topArrears: yOf(document.querySelector('.summary-top-panel')),
+      cashPanel: yOf(document.querySelector('.summary-cash-panel')),
+      recent: yOf(document.querySelector('.summary-recent-panel')),
+      accounts: yOf(document.querySelector('.summary-accounts-panel')),
+      expenses: yOf(document.querySelector('.summary-expense-panel'))
     };
   });
 
-  expect(order.accounts).not.toBeNull();
+  expect(order.duesKpi).not.toBeNull();
+  expect(order.cashKpi).not.toBeNull();
+  expect(order.arrearsKpi).not.toBeNull();
+  expect(order.topArrears).not.toBeNull();
+  expect(order.cashPanel).not.toBeNull();
   expect(order.recent).not.toBeNull();
+  expect(order.accounts).not.toBeNull();
   expect(order.expenses).not.toBeNull();
-  expect(order.coverage).not.toBeNull();
-  expect(order.arrears).not.toBeNull();
-  expect(order.accounts!).toBeLessThan(order.recent!);
-  expect(order.recent!).toBeLessThan(order.expenses!);
-  expect(order.expenses!).toBeLessThan(order.coverage!);
-  expect(order.coverage!).toBeLessThan(order.arrears!);
+  expect(order.duesKpi!).toBeLessThan(order.cashKpi!);
+  expect(order.cashKpi!).toBeLessThan(order.arrearsKpi!);
+  expect(order.arrearsKpi!).toBeLessThan(order.topArrears!);
+  expect(order.topArrears!).toBeLessThan(order.cashPanel!);
+  expect(order.cashPanel!).toBeLessThan(order.recent!);
+  expect(order.recent!).toBeLessThan(order.accounts!);
+  expect(order.accounts!).toBeLessThan(order.expenses!);
+});
+
+test('bottom nav mobile punya empat slot dan sheet Lainnya bisa dipakai dengan keyboard', async ({ page }) => {
+  await authenticate(page);
+
+  const nav = page.locator('.bottom-nav');
+  await expect(nav.getByRole('button')).toHaveCount(4);
+  await expect(nav.getByRole('button', { name: 'Ringkasan', exact: true })).toBeVisible();
+  await expect(nav.getByRole('button', { name: 'Pembayaran', exact: true })).toBeVisible();
+  await expect(nav.getByRole('button', { name: 'Tunggakan', exact: true })).toBeVisible();
+  const moreButton = nav.getByRole('button', { name: 'Lainnya', exact: true });
+  await expect(moreButton).toBeVisible();
+
+  await moreButton.press('Enter');
+  const sheet = page.getByRole('dialog', { name: 'Menu lainnya' });
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Tutup', exact: true })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(sheet.getByRole('button', { name: 'Impor', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(sheet.getByRole('button', { name: 'Tutup', exact: true })).toBeFocused();
+  await expect(sheet.getByRole('button', { name: 'Rumah', exact: true })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Kas', exact: true })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Laporan', exact: true })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Pengaturan', exact: true })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Impor', exact: true })).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
+  await expect(moreButton).toBeFocused();
+
+  await moreButton.press('Enter');
+  await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Pengaturan', exact: true }).press('Enter');
+  await expect(page.getByRole('heading', { name: 'Aturan buku kas RT' })).toBeVisible();
+});
+
+test('mode reduced transparency memakai panel solid fallback', async ({ page, context }) => {
+  await ensureCashOpening(context);
+  await seedCashTransactions(context);
+  const household = await context.request.post(`${baseUrl}/api/households`, {
+    data: {
+      house_number: 88,
+      house_letter: '',
+      head_name: 'Kepala Fiktif 88',
+      wa_phone: null,
+      billing_start_month: '2026-01',
+      opening_arrears_months: 2
+    }
+  });
+  expect([200, 201, 400], await household.text()).toContain(household.status());
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }]
+  });
+  await authenticate(page);
+  await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
+
+  const panel = page.locator('.summary-kpi').first();
+  await expect(panel).toHaveCSS('background-color', 'rgb(241, 248, 254)');
+  await expect(panel).toHaveCSS('backdrop-filter', 'none');
 });

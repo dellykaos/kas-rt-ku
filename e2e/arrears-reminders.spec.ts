@@ -122,7 +122,8 @@ test('mobile + keyboard: tombol Ingatkan membuka wa.me hasil render, menampilkan
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 
-  await page.getByRole('button', { name: 'Pengaturan', exact: true }).click();
+  await page.getByRole('button', { name: 'Lainnya', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Pengaturan', exact: true }).click();
   await expect(page.getByText(/Placeholder tersedia:/)).toBeVisible();
   await expect(page.locator('code', { hasText: '{nominal_transfer}' })).toBeVisible();
   await expect(page.locator('code', { hasText: '{batas_transfer}' }).first()).toBeVisible();
