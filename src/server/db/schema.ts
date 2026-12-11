@@ -109,6 +109,32 @@ export const householdStatusChanges = sqliteTable('household_status_changes', {
   uniqueIndex('household_status_changes_household_month_unique').on(table.householdId, table.effectiveMonth)
 ]);
 
+export const householdImportBatches = sqliteTable('household_import_batches', {
+  id: text('id').primaryKey(),
+  contractVersion: integer('contract_version').notNull(),
+  inputFingerprint: text('input_fingerprint').notNull(),
+  targetFingerprint: text('target_fingerprint').notNull(),
+  resultFingerprint: text('result_fingerprint').notNull(),
+  manifestSha256: text('manifest_sha256').notNull(),
+  payloadHash: text('payload_hash').notNull(),
+  operatorLabel: text('operator_label').notNull(),
+  insertedCount: integer('inserted_count').notNull(),
+  excludedCount: integer('excluded_count').notNull(),
+  createdAt: text('created_at').notNull()
+});
+
+export const householdMonthlyHistory = sqliteTable('household_monthly_history', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  householdId: integer('household_id').notNull().references(() => households.id, { onDelete: 'restrict' }),
+  billMonth: text('bill_month').notNull(),
+  semanticStatus: text('semantic_status', { enum: ['paid_historical', 'unpaid', 'vacant_not_billed', 'pre_occupancy_not_billed'] }).notNull(),
+  batchId: text('batch_id').notNull().references(() => householdImportBatches.id, { onDelete: 'restrict' }),
+  provenanceRef: text('provenance_ref').notNull(),
+  createdAt: text('created_at').notNull()
+}, (table) => [
+  uniqueIndex('household_monthly_history_household_month_unique').on(table.householdId, table.billMonth),
+  check('household_monthly_history_month_check', sql`${table.billMonth} GLOB '????-??'`)
+]);
 
 export const bankImports = sqliteTable('bank_imports', {
   id: integer('id').primaryKey({ autoIncrement: true }),

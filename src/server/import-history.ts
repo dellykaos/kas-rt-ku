@@ -6,7 +6,7 @@ import { cashBookPeriod } from '../shared/cash-ledger.js';
 export type ImportLexicalClass = 'positive_like' | 'unpaid_like' | 'vacant_like' | 'pre_occupancy' | 'ambiguous' | 'blank';
 export type ImportSemanticStatus = 'paid_historical' | 'unpaid' | 'vacant_not_billed' | 'pre_occupancy_not_billed' | 'unknown';
 export type ImportDisposition = 'candidate' | 'held' | 'rejected';
-export type ImportCreditKind = 'historical_paid' | 'historical_vacant_not_billed' | 'historical_preoccupancy_not_billed';
+export type ImportHistoryStoredStatus = Exclude<ImportSemanticStatus, 'unknown'>;
 export type ImportFlagSeverity = 'warning' | 'hold' | 'blocking';
 
 export type ImportFlag = {
@@ -54,12 +54,19 @@ export type ImportTargetSnapshot = {
     label: string;
     uniqueCode: number;
     billingStartMonth: string;
+    openingArrearsMonths: number;
   }[];
   paymentAllocations: readonly {
     paymentId: number;
     householdId: number;
     billMonth: string;
     amountSen: number;
+  }[];
+  monthlyHistory: readonly {
+    householdId: number;
+    billMonth: string;
+    semanticStatus: ImportHistoryStoredStatus;
+    batchId: string;
   }[];
 };
 
@@ -86,7 +93,6 @@ export type ImportHouseholdMonthRecord = {
   lexicalClass: ImportLexicalClass;
   semanticStatus: ImportSemanticStatus;
   disposition: ImportDisposition;
-  plannedCreditKind: ImportCreditKind | null;
   evidenceKind: 'literal' | 'formula_cache';
   evidenceDate: string | null;
   supportFlags: {
@@ -111,6 +117,16 @@ export type ImportHouseholdMonthRecord = {
     rawTokenHash: string | null;
     privateEvidenceRef: string;
   };
+};
+
+export type ImportReconciliationResult = {
+  canonicalHouseKey: string;
+  coverageStartMonth: string;
+  coverageEndMonth: string;
+  openingArrearsMonths: number | null;
+  unpaidMonthsInCoverage: number | null;
+  comparison: 'match' | 'mismatch' | 'not_comparable';
+  limitation: string;
 };
 
 export type ImportRejectedInput = {
@@ -140,7 +156,7 @@ export type ImportHistoryDryRunResult = {
     duplicateIdentical: number;
     plannedCreate: number;
     existingHousehold: number;
-    plannedCredits: Record<ImportCreditKind, number>;
+    importableStatuses: Record<ImportHistoryStoredStatus, number>;
   };
   sourceControls: {
     householdCount: number;
@@ -150,6 +166,7 @@ export type ImportHistoryDryRunResult = {
     lexicalCounts: Record<ImportLexicalClass, number>;
     householdControlMismatchCount: number;
   };
+  reconciliation: ImportReconciliationResult[];
   households: ImportHouseholdResult[];
   records: ImportHouseholdMonthRecord[];
   rejectedInputs: ImportRejectedInput[];
@@ -246,15 +263,17 @@ export function analyzeImportHistory(input: {
 
   const extraction = extractPrimaryWorkbook(primaryWorkbook, months);
   const rejectedInputs = [...extraction.rejectedInputs];
-  const targetFingerprint = computeTargetFingerprint(input.target);
+  const targetFingerprint = computeImportTargetFingerprint(input.target);
   const opening = openingWindow(input.target);
   const targetHouseholds = new Map<string, ImportTargetSnapshot['households'][number]>();
   for (const household of input.target.households) {
     targetHouseholds.set(`${household.houseNumber}${household.houseLetter}`, household);
   }
   const activeAllocations = activeAllocationSet(input.target.paymentAllocations);
+  const existingHistory = new Set(input.target.monthlyHistory.map((row) => `${row.householdId}|${row.billMonth}`));
 
   const records: ImportHouseholdMonthRecord[] = [];
+  const reconciliation: ImportReconciliationResult[] = [];
   const householdResults: ImportHouseholdResult[] = [];
   const lexicalCounts = emptyCounts<ImportLexicalClass>(['positive_like', 'unpaid_like', 'vacant_like', 'pre_occupancy', 'ambiguous', 'blank']);
   const semanticCounts = emptyCounts<ImportSemanticStatus>(['paid_historical', 'unpaid', 'vacant_not_billed', 'pre_occupancy_not_billed', 'unknown']);
@@ -330,14 +349,16 @@ export function analyzeImportHistory(input: {
         pushFlag('target_opening_unconfirmed', 'blocking');
       }
 
-      if (targetHousehold && activeAllocations.has(`${targetHousehold.id}|${month}`) && creditKindFor(classification.semanticStatus) !== null) {
+      if (targetHousehold && activeAllocations.has(`${targetHousehold.id}|${month}`) && historyStatusAffectsExistingAllocation(classification.semanticStatus)) {
         pushFlag('existing_allocation_conflict', 'blocking');
+      }
+      if (targetHousehold && existingHistory.has(`${targetHousehold.id}|${month}`)) {
+        pushFlag('existing_history_conflict', 'blocking');
       }
 
       const hasHold = flags.some((flag) => flag.severity === 'hold' || flag.severity === 'blocking');
       const baseCandidate = classification.semanticStatus !== 'unknown';
       const disposition: ImportDisposition = hasHold ? 'held' : baseCandidate ? 'candidate' : 'held';
-      const plannedCreditKind = disposition === 'candidate' ? creditKindFor(classification.semanticStatus) : null;
       monthlyRecords.push({
         canonicalHouseKey: household.canonicalKey,
         billMonth: month,
@@ -345,7 +366,6 @@ export function analyzeImportHistory(input: {
         lexicalClass: classification.lexicalClass,
         semanticStatus: classification.semanticStatus,
         disposition,
-        plannedCreditKind,
         evidenceKind: occurrence?.formula !== null && occurrence?.formula !== undefined ? 'formula_cache' : 'literal',
         evidenceDate: evidence.evidenceDate,
         supportFlags: evidence.supportFlags,
@@ -367,6 +387,7 @@ export function analyzeImportHistory(input: {
       });
     }
     records.push(...monthlyRecords);
+    reconciliation.push(reconciliationForHousehold(household.canonicalKey, monthlyRecords, targetHousehold));
     householdResults.push({
       canonicalHouseKey: household.canonicalKey,
       houseNumber: household.houseNumber,
@@ -379,9 +400,9 @@ export function analyzeImportHistory(input: {
     });
   }
 
-  const plannedCredits = emptyCounts<ImportCreditKind>(['historical_paid', 'historical_vacant_not_billed', 'historical_preoccupancy_not_billed']);
+  const importableStatuses = emptyCounts<ImportHistoryStoredStatus>(['paid_historical', 'unpaid', 'vacant_not_billed', 'pre_occupancy_not_billed']);
   for (const record of records) {
-    if (record.plannedCreditKind !== null) plannedCredits[record.plannedCreditKind] += 1;
+    if (record.disposition === 'candidate' && record.semanticStatus !== 'unknown') importableStatuses[record.semanticStatus] += 1;
   }
   const conflictRecordCount = records.filter((record) => record.flags.some((flag) => flag.severity === 'blocking')).length;
   const inputFingerprint = computeInputFingerprint(sortedWorkbooks, canonicalFingerprints, input.tokenMapping, correctionNotePatterns);
@@ -405,7 +426,7 @@ export function analyzeImportHistory(input: {
       duplicateIdentical: duplicateSnapshotCount,
       plannedCreate: householdResults.filter((household) => household.mapping === 'planned-create').length,
       existingHousehold: householdResults.filter((household) => household.mapping === 'existing').length,
-      plannedCredits
+      importableStatuses
     },
     sourceControls: {
       householdCount: householdResults.length,
@@ -415,6 +436,7 @@ export function analyzeImportHistory(input: {
       lexicalCounts,
       householdControlMismatchCount
     },
+    reconciliation,
     households: householdResults,
     records,
     rejectedInputs
@@ -461,11 +483,44 @@ function classifyCell(
   return { lexicalClass, semanticStatus, normalizedToken };
 }
 
-function creditKindFor(status: ImportSemanticStatus): ImportCreditKind | null {
-  if (status === 'paid_historical') return 'historical_paid';
-  if (status === 'vacant_not_billed') return 'historical_vacant_not_billed';
-  if (status === 'pre_occupancy_not_billed') return 'historical_preoccupancy_not_billed';
-  return null;
+function historyStatusAffectsExistingAllocation(status: ImportSemanticStatus): boolean {
+  return status === 'paid_historical' || status === 'vacant_not_billed' || status === 'pre_occupancy_not_billed';
+}
+
+function reconciliationForHousehold(
+  canonicalHouseKey: string,
+  monthlyRecords: readonly ImportHouseholdMonthRecord[],
+  targetHousehold: ImportTargetSnapshot['households'][number] | null
+): ImportReconciliationResult {
+  const limitation = 'Perbandingan hanya jumlah bulan unpaid dalam coverage; periode sebelum coverage bukan nol tunggakan dan hasilnya bukan izin koreksi otomatis.';
+  if (!targetHousehold) {
+    return {
+      canonicalHouseKey,
+      coverageStartMonth: coverageStartMonth,
+      coverageEndMonth: coverageEndMonth,
+      openingArrearsMonths: null,
+      unpaidMonthsInCoverage: null,
+      comparison: 'not_comparable',
+      limitation: `Baseline/mapping belum tersedia. ${limitation}`
+    };
+  }
+  const coverageEnd = monthlyRecords
+    .map((record) => record.billMonth)
+    .filter((month) => month < targetHousehold.billingStartMonth)
+    .sort()
+    .at(-1) ?? coverageStartMonth;
+  const unpaidMonthsInCoverage = monthlyRecords.filter((record) =>
+    record.billMonth >= coverageStartMonth && record.billMonth <= coverageEnd && record.billMonth < targetHousehold.billingStartMonth && record.semanticStatus === 'unpaid'
+  ).length;
+  return {
+    canonicalHouseKey,
+    coverageStartMonth,
+    coverageEndMonth: coverageEnd,
+    openingArrearsMonths: targetHousehold.openingArrearsMonths,
+    unpaidMonthsInCoverage,
+    comparison: unpaidMonthsInCoverage === targetHousehold.openingArrearsMonths ? 'match' : 'mismatch',
+    limitation
+  };
 }
 
 function openingWindow(target: ImportTargetSnapshot): { month: string; startDate: string; endDate: string } | null {
@@ -799,7 +854,7 @@ function canonicalCellValue(cell: ParsedXlsxCell): string | number | null {
   return cell.value;
 }
 
-function computeInputFingerprint(
+export function computeInputFingerprint(
   workbooks: readonly ParsedXlsxWorkbook[],
   canonicalFingerprints: readonly string[],
   tokenMapping: Readonly<Record<string, ImportSemanticStatus>>,
@@ -815,7 +870,7 @@ function computeInputFingerprint(
   }));
 }
 
-function computeTargetFingerprint(target: ImportTargetSnapshot): string {
+export function computeImportTargetFingerprint(target: ImportTargetSnapshot): string {
   const households = [...target.households]
     .map((household) => ({
       id: household.id,
@@ -823,7 +878,8 @@ function computeTargetFingerprint(target: ImportTargetSnapshot): string {
       houseLetter: household.houseLetter,
       label: household.label,
       uniqueCode: household.uniqueCode,
-      billingStartMonth: household.billingStartMonth
+      billingStartMonth: household.billingStartMonth,
+      openingArrearsMonths: household.openingArrearsMonths
     }))
     .sort((left, right) => left.id - right.id);
   const allocations = [...target.paymentAllocations]
@@ -833,7 +889,10 @@ function computeTargetFingerprint(target: ImportTargetSnapshot): string {
     settings: target.settings,
     cashOpening: target.cashOpening,
     households,
-    paymentAllocations: allocations
+    paymentAllocations: allocations,
+    monthlyHistory: [...target.monthlyHistory]
+      .map((row) => ({ ...row }))
+      .sort((left, right) => stableStringify(left).localeCompare(stableStringify(right)))
   }));
 }
 
@@ -857,7 +916,7 @@ export function readImportTargetSnapshot(sqlite: Database.Database): ImportTarge
   const openingRow = sqlite.prepare("SELECT cash_opening_month AS cashOpeningMonth, confirmed_at AS confirmedAt FROM cash_book_settings WHERE id = 'singleton'").get() as
     { cashOpeningMonth: string | null; confirmedAt: string | null } | undefined;
   const householdRows = sqlite.prepare(`
-    SELECT id, house_number AS houseNumber, house_letter AS houseLetter, label, unique_code AS uniqueCode, billing_start_month AS billingStartMonth
+    SELECT id, house_number AS houseNumber, house_letter AS houseLetter, label, unique_code AS uniqueCode, billing_start_month AS billingStartMonth, opening_arrears_months AS openingArrearsMonths
     FROM households
     ORDER BY id
   `).all() as ImportTargetSnapshot['households'][number][];
@@ -867,6 +926,11 @@ export function readImportTargetSnapshot(sqlite: Database.Database): ImportTarge
     JOIN payments p ON p.id = pa.payment_id
     ORDER BY pa.payment_id, pa.bill_month, pa.id
   `).all() as ImportTargetSnapshot['paymentAllocations'][number][];
+  const historyRows = sqlite.prepare(`
+    SELECT household_id AS householdId, bill_month AS billMonth, semantic_status AS semanticStatus, batch_id AS batchId
+    FROM household_monthly_history
+    ORDER BY household_id, bill_month
+  `).all() as ImportTargetSnapshot['monthlyHistory'][number][];
   return {
     settings: {
       billingOpenDay: numericSetting(settingsByKey, 'billing_open_day', 25),
@@ -878,7 +942,8 @@ export function readImportTargetSnapshot(sqlite: Database.Database): ImportTarge
       confirmedAt: openingRow?.confirmedAt ?? null
     },
     households: householdRows,
-    paymentAllocations: allocationRows
+    paymentAllocations: allocationRows,
+    monthlyHistory: historyRows
   };
 }
 
