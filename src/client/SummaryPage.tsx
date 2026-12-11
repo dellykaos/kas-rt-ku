@@ -372,12 +372,6 @@ export default function SummaryPage({
               ))}
             </div>
 
-            <div className="summary-quick-actions" role="group" aria-label="Aksi cepat">
-              <button type="button" onClick={onOpenPayments}>Catat pembayaran</button>
-              <button type="button" onClick={onOpenArrears}>Tagihan</button>
-              <button type="button" onClick={() => onOpenCash(cash.period.month)}>Buku kas</button>
-            </div>
-
             <article className="summary-panel summary-recent-panel" aria-labelledby="summary-recent-title">
               <header className="summary-panel-header">
                 <div>
@@ -520,6 +514,9 @@ function CashBalancePanel({
 }) {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const maxSen = cashChartMaxSen(cash.daily);
+  const hasChartActivity = cash.daily.some(
+    (bucket) => bucket.state === 'observed' && ((bucket.incomeSen ?? 0) !== 0 || (bucket.expenseSen ?? 0) !== 0)
+  );
   const selected = selectedDate ? cash.daily.find((bucket) => bucket.date === selectedDate) ?? null : null;
 
   return (
@@ -543,7 +540,8 @@ function CashBalancePanel({
 
       <div className="summary-cash-body">
         <div className="summary-chart" role="group" aria-label="Grafik arus kas harian">
-          <div className="summary-chart-bars">
+          {hasChartActivity ? (
+            <div className="summary-chart-bars">
             {cash.daily.map((bucket) => {
               const incomeHeight = cashBarHeightPercent(bucket.incomeSen ?? 0, maxSen);
               const expenseHeight = cashBarHeightPercent(bucket.expenseSen ?? 0, maxSen);
@@ -582,7 +580,10 @@ function CashBalancePanel({
                 </button>
               );
             })}
-          </div>
+            </div>
+          ) : (
+            <div className="summary-chart-empty">Belum ada transaksi pada periode ini.</div>
+          )}
           <div className="summary-chart-legend">
             <span>Masuk</span>
             <span>Keluar</span>
