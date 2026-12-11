@@ -9,7 +9,8 @@ async function authenticate(page: Page) {
 
 test('409 confirm ulang dari draft basi tetap menampilkan penjelasan setelah read-only', async ({ page, context }) => {
   await authenticate(page);
-  await page.getByRole('button', { name: 'Pengaturan', exact: true }).click();
+  await page.getByRole('button', { name: 'Lainnya', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Pengaturan', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Tetapkan saldo awal' })).toBeVisible();
 
   await page.getByLabel('Bulan buku pertama').fill('2026-01');
@@ -24,6 +25,6 @@ test('409 confirm ulang dari draft basi tetap menampilkan penjelasan setelah rea
   page.once('dialog', (dialog) => void dialog.accept());
   await page.getByRole('button', { name: 'Konfirmasi kedua saldo awal' }).click();
 
-  await expect(page.getByText('Terkunci')).toBeVisible();
+  await expect(page.getByText('Terkunci', { exact: true })).toBeVisible();
   await expect(page.getByText('Saldo awal sudah dikonfirmasi. Data terbaru dimuat ulang; gunakan alur Koreksi saldo di halaman Kas bila perlu penyesuaian.')).toBeVisible();
 });

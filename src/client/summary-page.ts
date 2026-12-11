@@ -75,6 +75,48 @@ export function signedRupiah(amountSen: number): string {
   return `+${formatRupiah(amountSen)}`;
 }
 
+export function cashBalanceSparklinePoints(
+  daily: CashSummaryDaily[],
+  openingBalanceSen: number,
+  width = 110,
+  height = 40
+): string {
+  const balances: number[] = [];
+  let balance = openingBalanceSen;
+  for (const bucket of daily) {
+    if (bucket.state !== 'observed') {
+      continue;
+    }
+    balance += (bucket.incomeSen ?? 0) - (bucket.expenseSen ?? 0);
+    balances.push(balance);
+  }
+  if (balances.length === 0) {
+    return '';
+  }
+
+  const left = 2;
+  const right = width - 2;
+  const middle = height / 2;
+  if (balances.length === 1) {
+    return `${left},${middle} ${right},${middle}`;
+  }
+
+  const low = Math.min(...balances);
+  const high = Math.max(...balances);
+  const xStep = (right - left) / (balances.length - 1);
+  const yTop = 6;
+  const yBottom = height - 4;
+  const formatNumber = (value: number) => String(Number(value.toFixed(1)));
+  return balances
+    .map((value, index) => {
+      const x = left + index * xStep;
+      const ratio = high === low ? 0.5 : (value - low) / (high - low);
+      const y = yBottom - ratio * (yBottom - yTop);
+      return `${formatNumber(x)},${formatNumber(y)}`;
+    })
+    .join(' ');
+}
+
 export function cashChartMaxSen(daily: CashSummaryDaily[]): number {
   let max = 0;
   for (const bucket of daily) {

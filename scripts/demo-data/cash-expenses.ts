@@ -14,8 +14,8 @@ const baseExpenses: Array<Omit<DemoCashExpense, 'monthOffset' | 'day'>> = [
   { categoryName: 'Lain-lain', description: 'Lampu penerangan jalan (Demo)', amountSen: 18_500_000, accountId: 'cash' },
   { categoryName: 'Kebersihan lingkungan', description: 'Kantong sampah dan sapu (Demo)', amountSen: 12_750_000, accountId: 'cash' },
   { categoryName: 'Token listrik', description: 'Token listrik taman (Demo)', amountSen: 15_000_000, accountId: 'bca' },
-  { categoryName: 'Lain-lain', description: 'Perbaikan pintu pos (Demo)', amountSen: 27_500_000, accountId: 'cash' },
-  { categoryName: 'Kebersihan lingkungan', description: 'Pembersihan saluran air (Demo)', amountSen: 32_000_000, accountId: 'cash' },
+  { categoryName: 'Lain-lain', description: 'Perbaikan pintu pos (Demo)', amountSen: 27_500_000, accountId: 'bca' },
+  { categoryName: 'Kebersihan lingkungan', description: 'Pembersihan saluran air (Demo)', amountSen: 32_000_000, accountId: 'bca' },
   { categoryName: 'Lain-lain', description: 'Cat dan kuas fasilitas umum (Demo)', amountSen: 21_250_000, accountId: 'cash' },
   { categoryName: 'Gaji security', description: 'Tunjangan keamanan kegiatan (Demo)', amountSen: 20_000_000, accountId: 'cash' }
 ];

@@ -6,6 +6,11 @@ async function authenticate(page: Page) {
   await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
 }
 
+async function openReportPage(page: Page) {
+  await page.getByRole('button', { name: 'Lainnya', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Laporan', exact: true }).click();
+}
+
 async function seedReportData(context: BrowserContext) {
   const settings = await context.request.put(`${baseUrl}/api/settings`, {
     data: {
@@ -130,7 +135,7 @@ test('laporan 10 bagian menjaga privasi, menyalin ringkasan WA, dan dapat dirend
   await authenticate(page);
   await seedReportData(context);
 
-  await page.getByRole('button', { name: 'Laporan', exact: true }).click();
+  await openReportPage(page);
   await expect(page.getByRole('heading', { name: 'Laporan kas bulanan', exact: true })).toBeVisible();
   await page.locator('#report-month').fill('2026-01');
   await expect(page.getByRole('heading', { name: '1. Judul dan periode' })).toBeVisible();
@@ -188,7 +193,7 @@ test('state laporan diblokir tanpa angka palsu dan error dapat dicoba ulang lewa
   expect(openingBefore.ok()).toBeTruthy();
   const openingBeforeBody = await openingBefore.json() as { status: 'unconfigured' | 'confirmed'; month: string | null };
 
-  await page.getByRole('button', { name: 'Laporan', exact: true }).click();
+  await openReportPage(page);
   if (openingBeforeBody.status === 'unconfigured') {
     await expect(page.getByRole('heading', { name: 'Saldo awal kas belum ditetapkan' })).toBeVisible();
     await expect(page.getByText('Rp0', { exact: true })).toHaveCount(0);

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, type CashSummary, type DuesSummary, type Household, type Settings } from './api';
 import {
   arrearsBarPercent,
+  cashBalanceSparklinePoints,
   cashBarHeightPercent,
   cashChartMaxSen,
   cashDayAriaLabel,
@@ -12,11 +13,8 @@ import {
   formatMonthLong,
   signedRupiah,
   summaryBilledTitle,
-  summaryCoverageCaption,
   summaryCoveragePercent,
   summaryCoverageText,
-  summaryProgressCaption,
-  summaryRunningStatus
 } from './summary-page';
 import { bookMonth, formatRupiah } from '../shared/domain.js';
 
@@ -36,6 +34,14 @@ function cashErrorText(caught: unknown): string {
     return caught.message;
   }
   return 'Saldo kas tidak dapat dimuat.';
+}
+
+function monthBadge(month: string | null): string {
+  if (!month) {
+    return '—';
+  }
+  const [year, monthNumber] = month.split('-').map(Number);
+  return new Intl.DateTimeFormat('id-ID', { month: 'short' }).format(new Date(year, monthNumber - 1, 1));
 }
 
 export default function SummaryPage({
@@ -160,45 +166,50 @@ export default function SummaryPage({
   }, [searchQuery]);
 
   const hasHouseholds = (result?.household_count ?? 0) > 0;
-  const largestArrearsSen = Math.max(0, ...(result?.top_arrears.map((row) => row.total_amount_sen) ?? [0]));
-  const coverageWidth = result && result.billed_count > 0 ? Math.round(result.coverage_ratio * 100) : 0;
   const searchActive = searchQuery.trim() !== '';
   const searchResults = searchActive && householdRows ? filterHouseholdsByLabel(householdRows, searchQuery) : [];
+  const readyCash: Extract<CashSummary, { status: 'ready' }> | null =
+    !cashLoading && !cashError && cash?.status === 'ready' ? cash : null;
 
   return (
     <section className="page-section summary-page" aria-labelledby="summary-title">
-      <div className="summary-toolbar">
-        <div className="summary-heading">
+      <div className="summary-toolbar glass-surface" role="search">
+        <div className="summary-search-field">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-3.5-3.5" />
+          </svg>
+          <label className="sr-only" htmlFor="summary-search">Cari kavling</label>
+          <input
+            id="summary-search"
+            type="search"
+            value={searchQuery}
+            placeholder="Cari kavling, mis. 18 atau 6A"
+            onChange={(event) => setSearchQuery(event.target.value)}
+          />
+        </div>
+        <div className="summary-date-field">
+          <label htmlFor="summary-date">Tanggal posisi</label>
+          <input
+            id="summary-date"
+            type="date"
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+          />
+        </div>
+        {hasHouseholds && (
+          <button className="summary-primary-action" type="button" onClick={onOpenPayments}>
+            + Catat pembayaran
+          </button>
+        )}
+      </div>
+
+      <div className="summary-page-head">
+        <div>
           <p className="eyebrow">Ringkasan kas</p>
           <h1 id="summary-title">Iuran dan tunggakan</h1>
-          <p>Posisi data mengikuti Tanggal posisi. Nominal iuran tidak memakai tanda arah.</p>
         </div>
-        <div className="summary-toolbar-actions">
-          <div className="summary-date-field">
-            <label htmlFor="summary-search">Cari kavling</label>
-            <input
-              id="summary-search"
-              type="search"
-              value={searchQuery}
-              placeholder="Nomor kavling"
-              onChange={(event) => setSearchQuery(event.target.value)}
-            />
-          </div>
-          <div className="summary-date-field">
-            <label htmlFor="summary-date">Tanggal posisi</label>
-            <input
-              id="summary-date"
-              type="date"
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
-            />
-          </div>
-          {hasHouseholds && (
-            <button className="summary-primary-action" type="button" onClick={onOpenPayments}>
-              + Catat pembayaran
-            </button>
-          )}
-        </div>
+        <p>Posisi data mengikuti Tanggal posisi. Nominal iuran tidak memakai tanda arah.</p>
       </div>
 
       {searchActive && (
@@ -244,7 +255,7 @@ export default function SummaryPage({
         <div className="summary-panel summary-empty">
           <h2>{cash.message}</h2>
           <p>Modul kas tidak menampilkan saldo sebelum saldo awal dikonfirmasi.</p>
-          <button className="summary-primary-action" type="button" onClick={onOpenSettings}>
+          <button className="summary-secondary-action" type="button" onClick={onOpenSettings}>
             Buka Pengaturan
           </button>
         </div>
@@ -257,254 +268,290 @@ export default function SummaryPage({
         </div>
       )}
 
-      <div className="summary-layout">
-        <div className="summary-main">
-          {!cashLoading && !cashError && cash?.status === 'ready' && (
-            <CashBalancePanel cash={cash} onOpenCash={onOpenCash} onOpenReport={onOpenReport} />
-          )}
+      {loading && (
+        <div className="summary-panel summary-loading" role="status">
+          <span className="summary-loading-bar wide" aria-hidden="true" />
+          <span className="summary-loading-bar" aria-hidden="true" />
+          <p>Memuat iuran dan tunggakan…</p>
+        </div>
+      )}
 
-          {loading && (
-            <div className="summary-panel summary-loading" role="status">
-              <span className="summary-loading-bar wide" aria-hidden="true" />
-              <span className="summary-loading-bar" aria-hidden="true" />
-              <p>Memuat iuran dan tunggakan…</p>
-            </div>
-          )}
+      {!loading && error && (
+        <div className="summary-panel summary-error" role="alert">
+          <h2>Ringkasan iuran tidak bisa dimuat</h2>
+          <p>{error}</p>
+          <button className="summary-text-action" type="button" onClick={() => setReloadToken((current) => current + 1)}>
+            Muat ulang iuran
+          </button>
+        </div>
+      )}
 
-          {!loading && error && (
-            <div className="summary-panel summary-error" role="alert">
-              <h2>Ringkasan iuran tidak bisa dimuat</h2>
-              <p>{error}</p>
-              <button className="summary-text-action" type="button" onClick={() => setReloadToken((current) => current + 1)}>
-                Muat ulang iuran
-              </button>
-            </div>
-          )}
+      {!loading && !error && result && result.household_count === 0 && (
+        <div className="summary-panel summary-empty">
+          <h2>Tambahkan rumah untuk mulai menghitung iuran.</h2>
+          <p>Ringkasan akan menampilkan progres lunas, tagihan berjalan, dan tunggakan setelah ada data kavling.</p>
+          <button className="summary-secondary-action" type="button" onClick={onOpenHouseholds}>
+            Buka Rumah
+          </button>
+        </div>
+      )}
 
-          {!loading && !error && result && result.household_count === 0 && (
-            <div className="summary-panel summary-empty">
-              <h2>Tambahkan rumah untuk mulai menghitung iuran.</h2>
-              <p>Ringkasan akan menampilkan progres lunas, tagihan berjalan, dan tunggakan setelah ada data kavling.</p>
-              <button className="summary-primary-action" type="button" onClick={onOpenHouseholds}>
-                Buka Rumah
-              </button>
-            </div>
-          )}
+      {!loading && !error && result && result.household_count > 0 && (
+        <div className="summary-content">
+          <section className="summary-kpis" aria-label="Angka utama">
+            <DuesKpi result={result} />
+            {readyCash && <CashKpi cash={readyCash} />}
+            <ArrearsKpi result={result} />
+          </section>
 
-          {!loading && !error && result && result.household_count > 0 && (
-            <div className="summary-content">
-              <div className="summary-main-grid">
-                <article className="summary-panel summary-progress-panel" aria-labelledby="summary-billed-title">
-                  <header className="summary-panel-header">
-                    <div>
-                      <h2 id="summary-billed-title">{summaryBilledTitle(result)}</h2>
-                      <p>
-                        {result.cycle_status === 'open' ? 'Tagihan berjalan' : result.cycle_status === 'due_passed' ? 'Lewat jatuh tempo' : 'Belum ada siklus'}
-                        {result.due_date ? ` · Jatuh tempo ${formatDateShort(result.due_date)}` : ''}
-                      </p>
-                    </div>
-                  </header>
+          <TopArrearsPanel result={result} onOpenArrears={onOpenArrears} />
 
-                  {result.billed_count === 0 ? (
-                    <div className="summary-empty-copy">
-                      <strong>Belum ada kavling yang ditagih</strong>
-                      <p>Kavling yang mulai ditagih pada masa depan tidak masuk hitungan bulan ini.</p>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="summary-progress-figures">
-                        <div>
-                          <span>Kavling lunas</span>
-                          <strong>{result.paid_count} dari {result.billed_count}</strong>
-                        </div>
-                        <div>
-                          <span>Tagihan berjalan belum lunas</span>
-                          {result.cycle_status === 'open' ? (
-                            <strong>{formatRupiah(result.running_amount_sen)}</strong>
-                          ) : (
-                            <strong className="summary-cycle-passed">{summaryRunningStatus(result)}</strong>
-                          )}
-                        </div>
-                      </div>
-                      <div
-                        className="summary-progress-track"
-                        role="img"
-                        aria-label={summaryCoverageText(result)}
-                      >
-                        <span style={{ width: `${coverageWidth}%` }} />
-                      </div>
-                      <p className="summary-caption">{summaryProgressCaption(result)}</p>
-                    </>
-                  )}
-                </article>
-
-                <article className="summary-panel summary-arrears-panel" aria-labelledby="summary-arrears-title">
-                  <header className="summary-panel-header">
-                    <div>
-                      <h2 id="summary-arrears-title">Tunggakan lewat jatuh tempo</h2>
-                      <p>{result.arrears_households > 0 ? `${result.arrears_households} kavling menunggak. Diurutkan dari nominal terbesar.` : 'Tidak ada tunggakan aktif.'}</p>
-                    </div>
-                  </header>
-                  <strong className="summary-arrears-total">{formatRupiah(result.arrears_amount_sen)}</strong>
-                  <button className="summary-text-action" type="button" onClick={onOpenArrears}>
-                    Lihat daftar tagihan <span aria-hidden="true">›</span>
-                  </button>
-                </article>
+          {readyCash && (
+            <>
+              <div className="summary-middle-grid">
+                <CashBalancePanel cash={readyCash} onOpenCash={onOpenCash} onOpenReport={onOpenReport} />
+                <RecentTransactionsPanel cash={readyCash} onOpenCash={onOpenCash} />
               </div>
-
-            </div>
+              <div className="summary-bottom-grid">
+                <AccountsPanel cash={readyCash} />
+                <ExpensePanel cash={readyCash} />
+              </div>
+            </>
           )}
         </div>
+      )}
+    </section>
+  );
+}
 
-        {!cashLoading && !cashError && cash?.status === 'ready' && (
-          <div className="summary-side">
-            <div className="summary-account-cards">
-              {cash.accounts.map((account) => (
-                <article
-                  key={account.accountId}
-                  className={account.accountId === 'bca' ? 'summary-account-card bca' : 'summary-account-card'}
-                  aria-label={`${account.label} ${formatRupiah(account.closingBalanceSen)}`}
-                >
-                  <span className="summary-account-label">{account.label}</span>
-                  <strong className="summary-account-balance">{formatRupiah(account.closingBalanceSen)}</strong>
-                  <span className="summary-account-meta">Saldo awal {formatRupiah(account.openingBalanceSen)}</span>
-                </article>
-              ))}
+function DuesKpi({ result }: { result: DuesSummary }) {
+  const cycleText = result.cycle_status === 'open'
+    ? 'Tagihan berjalan'
+    : result.cycle_status === 'due_passed'
+      ? 'Lewat jatuh tempo'
+      : 'Belum ada siklus';
+  return (
+    <article className="summary-panel summary-kpi summary-kpi-dues" aria-labelledby="summary-billed-title">
+      <span className="summary-month-badge" aria-hidden="true">{monthBadge(result.billed_month)}</span>
+      <h2 id="summary-billed-title">{summaryBilledTitle(result)}</h2>
+      <p className="summary-kpi-sub">
+        {cycleText}{result.due_date ? ` · Jatuh tempo ${formatDateShort(result.due_date)}` : ''}
+      </p>
+      {result.billed_count === 0 ? (
+        <div className="summary-empty-copy compact">
+          <strong>Belum ada kavling yang ditagih</strong>
+          <p>Kavling yang mulai ditagih pada masa depan tidak masuk hitungan bulan ini.</p>
+        </div>
+      ) : (
+        <>
+          <div className="summary-gauge-row">
+            <div className="summary-coverage-visual" role="img" aria-label={summaryCoverageText(result)}>
+              <svg viewBox="0 0 120 72" aria-hidden="true" focusable="false">
+                <path className="summary-coverage-base" d="M 12 62 A 48 48 0 0 1 108 62" />
+                <path
+                  className="summary-coverage-value"
+                  d="M 12 62 A 48 48 0 0 1 108 62"
+                  pathLength={100}
+                  strokeDasharray={`${Math.round(result.coverage_ratio * 100)} 100`}
+                />
+              </svg>
+              <strong>{summaryCoveragePercent(result)}</strong>
             </div>
-
-            <div className="summary-quick-actions" role="group" aria-label="Aksi cepat">
-              <button type="button" onClick={onOpenPayments}>Catat pembayaran</button>
-              <button type="button" onClick={onOpenArrears}>Tagihan</button>
-              <button type="button" onClick={() => onOpenCash(cash.period.month)}>Buku kas</button>
+            <div className="summary-gauge-copy">
+              <strong>{result.paid_count} dari {result.billed_count}</strong>
+              <span>kavling lunas</span>
             </div>
-
-            <article className="summary-panel summary-recent-panel" aria-labelledby="summary-recent-title">
-              <header className="summary-panel-header">
-                <div>
-                  <h2 id="summary-recent-title">Transaksi terakhir</h2>
-                  <p>Maksimal enam entri kas terbaru periode ini</p>
-                </div>
-              </header>
-              {cash.recentTransactions.length === 0 ? (
-                <div className="summary-empty-copy compact">
-                  <strong>Belum ada transaksi</strong>
-                  <p>Belum ada transaksi pada periode ini.</p>
-                </div>
-              ) : (
-                <ol className="summary-recent-list">
-                  {cash.recentTransactions.map((entry) => (
-                    <li key={entry.id}>
-                      <div className="summary-recent-row">
-                        <span className="summary-recent-description">{entry.safeDescription}</span>
-                        <strong className="summary-recent-amount">{signedRupiah(entry.amountSen)}</strong>
-                      </div>
-                      <div className="summary-recent-meta">
-                        <span>{formatDateShort(entry.date)}</span>
-                        <span>{entry.accountIds.map((id) => id === 'bca' ? 'Rekening BCA' : 'Cash').join(' → ')}</span>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              )}
-              <button className="summary-text-action" type="button" onClick={() => onOpenCash(cash.period.month)}>
-                Lihat buku kas <span aria-hidden="true">›</span>
-              </button>
-            </article>
           </div>
-        )}
+        </>
+      )}
+    </article>
+  );
+}
 
-        {!loading && !error && result && result.household_count > 0 && (
-              <div className="summary-secondary-grid">
-                {!cashLoading && !cashError && cash?.status === 'ready' && (
-                  <article className="summary-panel summary-expense-panel" aria-labelledby="summary-expense-title">
-                    <header className="summary-panel-header">
-                      <div>
-                        <h2 id="summary-expense-title">Rincian pengeluaran</h2>
-                        <p>Periode {formatMonthLong(cash.period.month)}</p>
-                      </div>
-                    </header>
-                    {cash.expensesByCategory.length === 0 ? (
-                      <div className="summary-empty-copy compact">
-                        <strong>Rp0</strong>
-                        <p>Belum ada pengeluaran pada periode ini.</p>
-                      </div>
-                    ) : (
-                      <ol className="summary-expense-list">
-                        {cash.expensesByCategory.map((row) => (
-                          <li key={row.categoryId ?? 'lainnya'}>
-                            <div className="summary-top-row">
-                              <span>{row.label}</span>
-                              <span className="summary-top-amount">{formatRupiah(row.amountSen)}</span>
-                            </div>
-                            <div className="summary-top-meta">
-                              <span className="summary-expense-bar" aria-hidden="true">
-                                <span style={{ width: `${expenseSharePercent(row.amountSen, cash.totals.expenseSen)}%` }} />
-                              </span>
-                              <span>{cash.totals.expenseSen > 0 && row.amountSen > 0 ? `${Math.round((row.amountSen / cash.totals.expenseSen) * 100)}%` : '—'}</span>
-                            </div>
-                          </li>
-                        ))}
-                      </ol>
-                    )}
-                  </article>
-                )}
-
-                <article className="summary-panel summary-coverage-panel" aria-labelledby="summary-coverage-title">
-                  <header className="summary-panel-header">
-                    <div>
-                      <h2 id="summary-coverage-title">Cakupan iuran</h2>
-                      <p>{result.billed_month ? `Iuran ${formatMonthLong(result.billed_month)}` : 'Belum ada siklus iuran'}</p>
-                    </div>
-                  </header>
-                  <div className="summary-coverage-visual">
-                    <svg viewBox="0 0 120 72" aria-hidden="true" focusable="false">
-                      <path className="summary-coverage-base" d="M 12 62 A 48 48 0 0 1 108 62" />
-                      <path
-                        className="summary-coverage-value"
-                        d="M 12 62 A 48 48 0 0 1 108 62"
-                        pathLength={100}
-                        strokeDasharray={`${result.billed_count === 0 ? 0 : Math.round(result.coverage_ratio * 100)} 100`}
-                      />
-                    </svg>
-                    <strong>{summaryCoveragePercent(result)}</strong>
-                  </div>
-                  <p className="summary-caption">{summaryCoverageCaption(result)}</p>
-                </article>
-
-                <article className="summary-panel summary-top-panel" aria-labelledby="summary-top-title">
-                  <header className="summary-panel-header">
-                    <div>
-                      <h2 id="summary-top-title">Tunggakan terbesar</h2>
-                      <p>Tiga kavling dengan nominal tertinggi</p>
-                    </div>
-                  </header>
-                  {result.top_arrears.length === 0 ? (
-                    <div className="summary-empty-copy compact">
-                      <strong>Rp0</strong>
-                      <p>Tidak ada tunggakan aktif.</p>
-                    </div>
-                  ) : (
-                    <ol className="summary-top-list">
-                      {result.top_arrears.map((row) => (
-                        <li key={row.household_id}>
-                          <div className="summary-top-row">
-                            <span>Kavling {row.label}</span>
-                            <span className="summary-top-amount">{formatRupiah(row.total_amount_sen)}</span>
-                          </div>
-                          <div className="summary-top-meta">
-                            <span className="summary-top-bar" aria-hidden="true">
-                              <span style={{ width: `${arrearsBarPercent(row.total_amount_sen, largestArrearsSen)}%` }} />
-                            </span>
-                            <span>{row.arrears_months} bulan</span>
-                          </div>
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                </article>
-              </div>
-        )}
+function CashKpi({ cash }: { cash: Extract<CashSummary, { status: 'ready' }> }) {
+  const points = cashBalanceSparklinePoints(cash.daily, cash.totals.openingBalanceSen);
+  return (
+    <article className="summary-panel summary-kpi summary-kpi-cash" aria-labelledby="summary-cash-kpi-title">
+      <div className="summary-kpi-top">
+        <h2 id="summary-cash-kpi-title">Saldo kas RT</h2>
+        <svg className="summary-sparkline" viewBox="0 0 110 40" aria-hidden="true" focusable="false">
+          <polyline points={points} />
+        </svg>
       </div>
+      <strong className="summary-kpi-value">{formatRupiah(cash.totals.closingBalanceSen)}</strong>
+      <div className="summary-kpi-foot">
+        <span>Saldo awal</span>
+        <strong>{formatRupiah(cash.totals.openingBalanceSen)}</strong>
+      </div>
+    </article>
+  );
+}
+
+function ArrearsKpi({ result }: { result: DuesSummary }) {
+  return (
+    <article className="summary-panel summary-kpi summary-kpi-arrears" aria-labelledby="summary-arrears-kpi-title">
+      <div className="summary-kpi-top">
+        <h2 id="summary-arrears-kpi-title">Tunggakan lewat jatuh tempo</h2>
+      </div>
+      <strong className="summary-kpi-value">{formatRupiah(result.arrears_amount_sen)}</strong>
+      <div className="summary-kpi-foot">
+        <span>Kavling menunggak</span>
+        <strong>{result.arrears_households} kavling</strong>
+      </div>
+    </article>
+  );
+}
+
+function TopArrearsPanel({ result, onOpenArrears }: { result: DuesSummary; onOpenArrears: () => void }) {
+  const largestArrearsSen = Math.max(0, ...result.top_arrears.map((row) => row.total_amount_sen));
+  return (
+    <section className="summary-panel summary-top-panel" aria-labelledby="summary-top-title">
+      <header className="summary-panel-header">
+        <h2 id="summary-top-title">Tunggakan terbesar <span>· tiga kavling dengan nominal tertinggi</span></h2>
+        <button className="summary-text-action" type="button" onClick={onOpenArrears}>
+          Lihat daftar tagihan <span aria-hidden="true">›</span>
+        </button>
+      </header>
+      {result.top_arrears.length === 0 ? (
+        <div className="summary-empty-copy compact">
+          <strong>Rp0</strong>
+          <p>Tidak ada tunggakan aktif.</p>
+        </div>
+      ) : (
+        <div className="summary-table-wrap">
+          <table className="summary-arrears-table">
+            <thead>
+              <tr>
+                <th scope="col">Kavling</th>
+                <th scope="col" className="col-months">Lama</th>
+                <th scope="col" className="col-bar">Proporsi</th>
+                <th scope="col" className="num">Nominal</th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.top_arrears.map((row) => (
+                <tr key={row.household_id}>
+                  <td className="summary-household-cell">Kavling {row.label}</td>
+                  <td className="col-months"><span className="summary-month-pill">{row.arrears_months} bulan</span></td>
+                  <td className="col-bar">
+                    <span className="summary-top-bar" aria-hidden="true">
+                      <span style={{ width: `${arrearsBarPercent(row.total_amount_sen, largestArrearsSen)}%` }} />
+                    </span>
+                  </td>
+                  <td className="num summary-top-amount">{formatRupiah(row.total_amount_sen)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function RecentTransactionsPanel({
+  cash,
+  onOpenCash
+}: {
+  cash: Extract<CashSummary, { status: 'ready' }>;
+  onOpenCash: (month: string) => void;
+}) {
+  return (
+    <section className="summary-panel summary-recent-panel" aria-labelledby="summary-recent-title">
+      <header className="summary-panel-header">
+        <h2 id="summary-recent-title">Transaksi terakhir</h2>
+        <button className="summary-text-action" type="button" onClick={() => onOpenCash(cash.period.month)}>
+          Lihat buku kas <span aria-hidden="true">›</span>
+        </button>
+      </header>
+      {cash.recentTransactions.length === 0 ? (
+        <div className="summary-empty-copy compact">
+          <strong>Belum ada transaksi</strong>
+          <p>Belum ada transaksi pada periode ini.</p>
+        </div>
+      ) : (
+        <ol className="summary-recent-list">
+          {cash.recentTransactions.map((entry) => (
+            <li key={entry.id}>
+              <div className="summary-recent-row">
+                <span className="summary-recent-description">{entry.safeDescription}</span>
+                <strong className="summary-recent-amount">{signedRupiah(entry.amountSen)}</strong>
+              </div>
+              <div className="summary-recent-meta">
+                <span>{formatDateShort(entry.date)}</span>
+                <span>{entry.accountIds.map((id) => id === 'bca' ? 'Rekening BCA' : 'Cash').join(' → ')}</span>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+function AccountsPanel({ cash }: { cash: Extract<CashSummary, { status: 'ready' }> }) {
+  return (
+    <section className="summary-panel summary-accounts-panel" aria-labelledby="summary-accounts-title">
+      <header className="summary-panel-header">
+        <h2 id="summary-accounts-title">Saldo per akun</h2>
+      </header>
+      <div className="summary-table-wrap">
+        <table className="summary-accounts-table">
+          <thead>
+            <tr>
+              <th scope="col">Akun</th>
+              <th scope="col" className="num col-open">Saldo awal</th>
+              <th scope="col" className="num">Saldo</th>
+            </tr>
+          </thead>
+          <tbody>
+            {cash.accounts.map((account) => (
+              <tr key={account.accountId}>
+                <td className="summary-account-name">
+                  <span className={`summary-account-dot ${account.accountId}`} aria-hidden="true" />
+                  <span className="summary-account-label">{account.label}</span>
+                  <small>Saldo awal {formatRupiah(account.openingBalanceSen)}</small>
+                </td>
+                <td className="num col-open">{formatRupiah(account.openingBalanceSen)}</td>
+                <td className="num"><strong>{formatRupiah(account.closingBalanceSen)}</strong></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function ExpensePanel({ cash }: { cash: Extract<CashSummary, { status: 'ready' }> }) {
+  return (
+    <section className="summary-panel summary-expense-panel" aria-labelledby="summary-expense-title">
+      <header className="summary-panel-header">
+        <h2 id="summary-expense-title">Rincian pengeluaran <span>· {formatMonthLong(cash.period.month)}</span></h2>
+      </header>
+      {cash.expensesByCategory.length === 0 ? (
+        <div className="summary-empty-copy compact">
+          <strong>Rp0</strong>
+          <p>Belum ada pengeluaran pada periode ini.</p>
+        </div>
+      ) : (
+        <ol className="summary-expense-list">
+          {cash.expensesByCategory.map((row) => (
+            <li key={row.categoryId ?? 'lainnya'}>
+              <div className="summary-top-row">
+                <span>{row.label}</span>
+                <span className="summary-top-amount">{formatRupiah(row.amountSen)}</span>
+              </div>
+              <div className="summary-top-meta">
+                <span className="summary-expense-bar" aria-hidden="true">
+                  <span style={{ width: `${expenseSharePercent(row.amountSen, cash.totals.expenseSen)}%` }} />
+                </span>
+                <span>{cash.totals.expenseSen > 0 && row.amountSen > 0 ? `${Math.round((row.amountSen / cash.totals.expenseSen) * 100)}%` : '—'}</span>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
     </section>
   );
 }
@@ -520,69 +567,73 @@ function CashBalancePanel({
 }) {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const maxSen = cashChartMaxSen(cash.daily);
+  const hasChartActivity = cash.daily.some(
+    (bucket) => bucket.state === 'observed' && ((bucket.incomeSen ?? 0) !== 0 || (bucket.expenseSen ?? 0) !== 0)
+  );
   const selected = selectedDate ? cash.daily.find((bucket) => bucket.date === selectedDate) ?? null : null;
 
   return (
     <article className="summary-panel summary-cash-panel" aria-labelledby="summary-cash-title">
       <header className="summary-panel-header">
-        <div>
-          <h2 id="summary-cash-title">Saldo kas RT</h2>
-          <p>
-            {formatDateShort(cash.period.startDate)}–{formatDateShort(cash.period.endDate)} · Posisi {formatDateLong(cash.asOfDate)} · Diperbarui {new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' }).format(new Date(cash.generatedAt))}
-          </p>
-        </div>
+        <h2 id="summary-cash-title">
+          Arus kas harian <span>· {formatDateShort(cash.period.startDate)}–{formatDateShort(cash.period.endDate)} · diperbarui {new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' }).format(new Date(cash.generatedAt))}</span>
+        </h2>
         <div className="summary-cash-actions">
           <button className="summary-text-action" type="button" onClick={() => onOpenCash(cash.period.month)}>
-            Lihat buku kas
+            Lihat buku kas <span aria-hidden="true">›</span>
           </button>
           <button className="summary-text-action" type="button" onClick={() => onOpenReport(cash.period.month)}>
-            Laporan kas
+            Laporan kas <span aria-hidden="true">›</span>
           </button>
         </div>
       </header>
 
       <div className="summary-cash-body">
         <div className="summary-chart" role="group" aria-label="Grafik arus kas harian">
-          <div className="summary-chart-bars">
-            {cash.daily.map((bucket) => {
-              const incomeHeight = cashBarHeightPercent(bucket.incomeSen ?? 0, maxSen);
-              const expenseHeight = cashBarHeightPercent(bucket.expenseSen ?? 0, maxSen);
-              return (
-                <button
-                  key={bucket.date}
-                  type="button"
-                  className={`summary-chart-day${bucket.state === 'not_yet' ? ' not-yet' : ''}${selectedDate === bucket.date ? ' selected' : ''}`}
-                  title={cashDayAriaLabel(bucket)}
-                  aria-label={cashDayAriaLabel(bucket)}
-                  aria-pressed={selectedDate === bucket.date}
-                  onClick={() => setSelectedDate((current) => current === bucket.date ? null : bucket.date)}
-                >
-                  <span className="summary-chart-half up" aria-hidden="true">
-                    {bucket.state === 'observed' && (bucket.incomeSen ?? 0) !== 0 && (
-                      <span
-                        className={`summary-chart-bar income${(bucket.incomeSen ?? 0) < 0 ? ' negative' : ''}`}
-                        style={{ height: `${incomeHeight}%` }}
-                      />
-                    )}
-                  </span>
-                  <span className="summary-chart-half down" aria-hidden="true">
-                    {bucket.state === 'observed' && (bucket.expenseSen ?? 0) !== 0 && (
-                      <span
-                        className="summary-chart-bar expense"
-                        style={{ height: `${expenseHeight}%` }}
-                      />
-                    )}
-                    {bucket.state === 'observed' && (bucket.incomeSen ?? 0) < 0 && (
-                      <span
-                        className="summary-chart-bar income negative"
-                        style={{ height: `${incomeHeight}%` }}
-                      />
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {hasChartActivity ? (
+            <div className="summary-chart-bars">
+              {cash.daily.map((bucket) => {
+                const incomeHeight = cashBarHeightPercent(bucket.incomeSen ?? 0, maxSen);
+                const expenseHeight = cashBarHeightPercent(bucket.expenseSen ?? 0, maxSen);
+                return (
+                  <button
+                    key={bucket.date}
+                    type="button"
+                    className={`summary-chart-day${bucket.state === 'not_yet' ? ' not-yet' : ''}${selectedDate === bucket.date ? ' selected' : ''}`}
+                    title={cashDayAriaLabel(bucket)}
+                    aria-label={cashDayAriaLabel(bucket)}
+                    aria-pressed={selectedDate === bucket.date}
+                    onClick={() => setSelectedDate((current) => current === bucket.date ? null : bucket.date)}
+                  >
+                    <span className="summary-chart-half up" aria-hidden="true">
+                      {bucket.state === 'observed' && (bucket.incomeSen ?? 0) !== 0 && (
+                        <span
+                          className={`summary-chart-bar income${(bucket.incomeSen ?? 0) < 0 ? ' negative' : ''}`}
+                          style={{ height: `${incomeHeight}%` }}
+                        />
+                      )}
+                    </span>
+                    <span className="summary-chart-half down" aria-hidden="true">
+                      {bucket.state === 'observed' && (bucket.expenseSen ?? 0) !== 0 && (
+                        <span
+                          className="summary-chart-bar expense"
+                          style={{ height: `${expenseHeight}%` }}
+                        />
+                      )}
+                      {bucket.state === 'observed' && (bucket.incomeSen ?? 0) < 0 && (
+                        <span
+                          className="summary-chart-bar income negative"
+                          style={{ height: `${incomeHeight}%` }}
+                        />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="summary-chart-empty">Belum ada transaksi pada periode ini.</div>
+          )}
           <div className="summary-chart-legend">
             <span>Masuk</span>
             <span>Keluar</span>
