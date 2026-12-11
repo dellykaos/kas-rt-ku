@@ -131,29 +131,24 @@ test('CTA Lihat buku kas membuka halaman Kas periode sama', async ({ page, conte
   await expect(page.getByRole('heading', { name: 'Transaksi kas dua akun' })).toBeVisible();
 });
 
-test('aksi cepat berpindah halaman dan urutan modul mobile sesuai handoff', async ({ page, context }) => {
+test('tautan ringkasan berpindah halaman dan urutan modul mobile sesuai handoff', async ({ page, context }) => {
   await ensureCashOpening(context);
   await seedCashTransactions(context);
   await authenticate(page);
 
   await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
 
-  const quickActions = page.locator('.summary-quick-actions');
-  await expect(quickActions.getByRole('button', { name: 'Catat pembayaran', exact: true })).toBeVisible();
-  await expect(quickActions.getByRole('button', { name: 'Tagihan', exact: true })).toBeVisible();
-  await expect(quickActions.getByRole('button', { name: 'Buku kas', exact: true })).toBeVisible();
-
-  await quickActions.getByRole('button', { name: 'Catat pembayaran', exact: true }).click();
+  await page.getByRole('button', { name: '+ Catat pembayaran', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Entri pembayaran' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Ringkasan', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
-  await quickActions.getByRole('button', { name: 'Tagihan', exact: true }).click();
+  await page.getByRole('button', { name: 'Lihat daftar tagihan', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Siapa yang perlu diingatkan lebih dulu?' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Ringkasan', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
-  await quickActions.getByRole('button', { name: 'Buku kas', exact: true }).click();
+  await page.getByRole('button', { name: 'Lihat buku kas', exact: true }).first().click();
   await expect(page.getByRole('heading', { name: 'Transaksi kas dua akun' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Ringkasan', exact: true }).click();

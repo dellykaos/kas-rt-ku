@@ -294,6 +294,12 @@ textarea:focus {
   padding: 28px 18px 36px;
 }
 
+.page-canvas:has(.summary-page) {
+  width: 100%;
+  max-width: 1280px;
+  margin: 0;
+}
+
 .page-heading {
   margin-bottom: 24px;
 }
@@ -1677,32 +1683,6 @@ select:focus-visible {
   align-content: start;
 }
 
-.summary-quick-actions {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.summary-quick-actions button {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  padding: 10px 6px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.summary-quick-actions button:hover {
-  background: var(--wash);
-}
-
-.summary-quick-actions button:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
 .summary-cash-panel .summary-panel-header {
   display: flex;
   flex-wrap: wrap;
@@ -1724,6 +1704,15 @@ select:focus-visible {
 
 .summary-chart {
   min-width: 0;
+}
+
+.summary-chart-empty {
+  display: grid;
+  place-items: center;
+  height: 64px;
+  border-bottom: 2px solid var(--summary-separator);
+  color: var(--summary-secondary);
+  font-size: 0.85rem;
 }
 
 .summary-chart-bars {
@@ -1861,10 +1850,31 @@ select:focus-visible {
   text-align: left;
 }
 
+.summary-cash-panel {
+  container-type: inline-size;
+  container-name: summary-cash;
+}
+
 .summary-cash-metrics {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-content: start;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--summary-separator);
+}
+
+@container summary-cash (min-width: 520px) {
+  .summary-cash-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container summary-cash (min-width: 940px) {
+  .summary-cash-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .summary-cash-metrics span {
@@ -1875,15 +1885,15 @@ select:focus-visible {
 .summary-cash-metrics strong {
   display: block;
   margin-top: 3px;
-  overflow-wrap: anywhere;
   color: var(--summary-ink);
-  font-size: 1.18rem;
+  font-size: 1.3rem;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .summary-cash-closing strong {
-  font-size: clamp(1.7rem, 7vw, 2.4rem);
+  font-size: clamp(1.4rem, 5vw, 1.7rem);
   line-height: 1.1;
 }
 
@@ -1896,14 +1906,14 @@ select:focus-visible {
   display: grid;
   gap: 5px;
   border: 1px solid var(--summary-separator);
+  border-left: 4px solid var(--summary-data-neutral);
   border-radius: 9px;
   padding: 16px;
   background: var(--summary-panel);
 }
 
 .summary-account-card.bca {
-  border-color: var(--summary-data-green);
-  background: repeating-linear-gradient(135deg, var(--summary-data-green) 0 9px, rgba(255, 255, 255, 0.38) 9px 11px);
+  border-left-color: var(--summary-data-green);
 }
 
 .summary-account-label {
@@ -1912,8 +1922,8 @@ select:focus-visible {
 }
 
 .summary-account-balance {
-  overflow-wrap: anywhere;
   color: var(--summary-ink);
+  white-space: nowrap;
   font-size: clamp(1.4rem, 6vw, 1.7rem);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -2020,18 +2030,15 @@ select:focus-visible {
 }
 
 @media (min-width: 720px) {
-  .summary-cash-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .summary-cash-closing {
-    grid-column: 1 / -1;
+  .summary-main-grid,
+  .summary-secondary-grid {
+    grid-auto-rows: 1fr;
   }
 }
 
 @media (min-width: 1152px) {
   .summary-layout {
-    grid-template-columns: minmax(0, 73fr) minmax(0, 27fr);
+    grid-template-columns: minmax(0, 1fr) 300px;
   }
 
   .summary-main {
@@ -2046,15 +2053,6 @@ select:focus-visible {
 
   .summary-layout > .summary-secondary-grid {
     grid-column: 1;
-  }
-
-  .summary-cash-body {
-    grid-template-columns: minmax(0, 1fr) minmax(170px, 24%);
-    align-items: start;
-  }
-
-  .summary-cash-metrics {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .summary-secondary-grid {
