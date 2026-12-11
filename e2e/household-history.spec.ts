@@ -24,7 +24,7 @@ async function createHousehold(context: BrowserContext, houseNumber: number) {
 
 test('kartu kavling menampilkan empat status riwayat rekap sebagai read-only non-kas', async ({ page, context }) => {
   await authenticate(page);
-  const household = await createHousehold(context, 43);
+  const household = await createHousehold(context, 91);
   await page.route(`**/api/households/${household.id}/history`, async (route) => {
     await route.fulfill({
       status: 200,
@@ -44,7 +44,7 @@ test('kartu kavling menampilkan empat status riwayat rekap sebagai read-only non
 
   await page.getByRole('button', { name: 'Lainnya', exact: true }).click();
   await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Rumah', exact: true }).click();
-  const card = page.locator('.household-card', { hasText: 'Kepala Fiktif 43' });
+  const card = page.locator('.household-card', { hasText: 'Kepala Fiktif 91' });
   await expect(card).toBeVisible();
   await card.getByRole('button', { name: 'Lihat riwayat rekap' }).click();
 
@@ -59,7 +59,7 @@ test('kartu kavling menampilkan empat status riwayat rekap sebagai read-only non
 
 test('kartu kavling membedakan ketiadaan riwayat dari status belum bayar', async ({ page, context }) => {
   await authenticate(page);
-  const household = await createHousehold(context, 42);
+  const household = await createHousehold(context, 92);
   await page.route(`**/api/households/${household.id}/history`, async (route) => {
     await route.fulfill({
       status: 200,
@@ -70,7 +70,7 @@ test('kartu kavling membedakan ketiadaan riwayat dari status belum bayar', async
 
   await page.getByRole('button', { name: 'Lainnya', exact: true }).click();
   await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Rumah', exact: true }).click();
-  const card = page.locator('.household-card', { hasText: 'Kepala Fiktif 42' });
+  const card = page.locator('.household-card', { hasText: 'Kepala Fiktif 92' });
   await expect(card).toBeVisible();
   await card.getByRole('button', { name: 'Lihat riwayat rekap' }).click();
   await expect(card.getByText('Belum ada riwayat rekap untuk kavling ini. Ketiadaan data bukan status belum bayar.')).toBeVisible();
