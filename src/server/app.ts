@@ -12,6 +12,7 @@ import { allocatePayment, arrearsFor, billingCycleForDate, bookMonth, compareHou
 import { normalizeSenderName } from '../shared/bca.js';
 import { reminderMessage, waUrl } from '../shared/wa-reminder.js';
 import { validateCashTransactionInput } from '../shared/cash-transaction.js';
+import { monthlyReportToCsv } from '../shared/monthly-report-view.js';
 import { getCashSummary } from './cash-summary.js';
 import {
   CashServiceError,
@@ -22,6 +23,7 @@ import {
   getCashBook,
   listCashTransactions,
   listExpenseCategories,
+  jakartaDateString,
   readCashOpening,
   readReceiptImage,
   reverseCashTransaction,
@@ -30,6 +32,7 @@ import {
   serializeCashTransaction,
   updateReceipt
 } from './cash-book.js';
+import { buildMonthlyReportFromDb } from './monthly-report-service.js';
 
 const sessionCookieName = 'kasrt_session';
 const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
@@ -669,6 +672,56 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
     }
   });
 
+
+  api.get('/reports/monthly', (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const month = c.req.query('month') ?? '';
+    if (!isValidMonth(month)) {
+      return c.json({ error: 'Bulan laporan harus memakai format YYYY-MM.' }, 400);
+    }
+    const place = reportPlaceFromQuery(c.req.query('place'));
+    if (!place.ok) {
+      return c.json({ error: place.error }, 400);
+    }
+    try {
+      const report = buildMonthlyReportFromDb(db, {
+        month,
+        settings: monthlyReportSettings(db),
+        signature: { place: place.value, date: jakartaDateString(now()) }
+      });
+      return c.json(report);
+    } catch (error) {
+      return monthlyReportErrorResponse(c, error);
+    }
+  });
+
+  api.get('/reports/monthly.csv', (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const month = c.req.query('month') ?? '';
+    if (!isValidMonth(month)) {
+      return c.json({ error: 'Bulan laporan harus memakai format YYYY-MM.' }, 400);
+    }
+    const place = reportPlaceFromQuery(c.req.query('place'));
+    if (!place.ok) {
+      return c.json({ error: place.error }, 400);
+    }
+    try {
+      const report = buildMonthlyReportFromDb(db, {
+        month,
+        settings: monthlyReportSettings(db),
+        signature: { place: place.value, date: jakartaDateString(now()) }
+      });
+      if (report.status !== 'ready') {
+        return c.json({ error: 'MONTHLY_REPORT_NOT_READY' }, 409);
+      }
+      c.header('Content-Type', 'text/csv; charset=utf-8');
+      c.header('Content-Disposition', `attachment; filename="laporan-kas-${month}.csv"`);
+      return c.body(monthlyReportToCsv(report));
+    } catch (error) {
+      return monthlyReportErrorResponse(c, error);
+    }
+  });
+
   api.get('/expense-categories', (c) => {
     return c.json(listExpenseCategories(db));
   });
@@ -1172,6 +1225,34 @@ function validatedReceiptMime(image: Buffer, declaredType: string): 'image/jpeg'
     return 'image/png';
   }
   return null;
+}
+
+function monthlyReportSettings(db: AppDatabase) {
+  const values = readSettings(db);
+  return {
+    billingOpenDay: values.billing_open_day,
+    bookCutoffDay: values.book_cutoff_day,
+    dueDay: values.due_day,
+    monthlyFeeSen: values.monthly_fee_sen,
+    treasurerName: values.treasurer_name,
+    deputyName: values.deputy_name
+  };
+}
+
+function reportPlaceFromQuery(value: string | undefined): { ok: true; value: string } | { ok: false; error: string } {
+  const place = (value ?? '').trim();
+  if (place.length > 80) {
+    return { ok: false, error: 'Tempat cetak maksimal 80 karakter.' };
+  }
+  return { ok: true, value: place };
+}
+
+function monthlyReportErrorResponse(c: Context, error: unknown) {
+  const message = error instanceof Error ? error.message : '';
+  if (message.startsWith('MONTHLY_REPORT_')) {
+    return c.json({ error: 'Laporan tidak konsisten. Periksa data kas sebelum mengekspor.' }, 500);
+  }
+  return c.json({ error: message || 'Laporan bulanan tidak dapat dihitung.' }, 400);
 }
 
 function publicAccountName(accountId: string): string {

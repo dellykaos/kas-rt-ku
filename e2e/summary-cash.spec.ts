@@ -131,6 +131,16 @@ test('CTA Lihat buku kas membuka halaman Kas periode sama', async ({ page, conte
   await expect(page.getByRole('heading', { name: 'Transaksi kas dua akun' })).toBeVisible();
 });
 
+test('CTA Laporan kas membuka laporan dengan bulan yang sama', async ({ page, context }) => {
+  await ensureCashOpening(context);
+  await authenticate(page);
+
+  await expect(page.getByRole('heading', { name: 'Saldo kas RT' })).toBeVisible();
+  await page.getByRole('button', { name: 'Laporan kas' }).first().click();
+  await expect(page.getByRole('heading', { name: 'Laporan kas bulanan', exact: true })).toBeVisible();
+  await expect(page.locator('#report-month')).toHaveValue(currentBookMonth(todayString()));
+});
+
 test('tautan ringkasan berpindah halaman dan urutan modul mobile sesuai handoff', async ({ page, context }) => {
   await ensureCashOpening(context);
   await seedCashTransactions(context);

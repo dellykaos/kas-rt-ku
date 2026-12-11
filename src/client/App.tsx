@@ -67,6 +67,7 @@ export default function App() {
   const [demoMode, setDemoMode] = useState(false);
   const [page, setPage] = useState<PageKey>('ringkasan');
   const [cashInitialMonth, setCashInitialMonth] = useState<string | undefined>(undefined);
+  const [reportInitialMonth, setReportInitialMonth] = useState<string | undefined>(undefined);
   const [householdFocusId, setHouseholdFocusId] = useState<number | undefined>(undefined);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -203,14 +204,17 @@ export default function App() {
                 setCashInitialMonth(month);
                 openPage('kas');
               }}
-              onOpenReport={() => openPage('laporan')}
+              onOpenReport={(month) => {
+                setReportInitialMonth(month);
+                openPage('laporan');
+              }}
               onOpenSettings={() => openPage('pengaturan')}
             />
           )}
           {page === 'rumah' && <HouseholdsPage key={householdFocusId ?? 'all'} focusHouseholdId={householdFocusId} />}
           {page === 'pembayaran' && <PaymentsPage />}
           {page === 'kas' && <CashPage key={cashInitialMonth ?? 'current'} initialMonth={cashInitialMonth} onOpenSettings={() => openPage('pengaturan')} />}
-          {page === 'laporan' && <ReportGatePage onOpenSettings={() => openPage('pengaturan')} />}
+          {page === 'laporan' && <ReportGatePage key={reportInitialMonth ?? 'current'} initialMonth={reportInitialMonth} onOpenSettings={() => openPage('pengaturan')} />}
           {page === 'impor' && <BankImportPage />}
           {page === 'tunggakan' && <ArrearsPage />}
           {page === 'pengaturan' && <SettingsPage />}

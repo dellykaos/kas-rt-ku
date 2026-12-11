@@ -58,7 +58,7 @@ export default function SummaryPage({
   onOpenPayments: () => void;
   onOpenArrears: () => void;
   onOpenCash: (month: string) => void;
-  onOpenReport: () => void;
+  onOpenReport: (month: string) => void;
   onOpenSettings: () => void;
 }) {
   const [date, setDate] = useState(todayString);
@@ -563,7 +563,7 @@ function CashBalancePanel({
 }: {
   cash: Extract<CashSummary, { status: 'ready' }>;
   onOpenCash: (month: string) => void;
-  onOpenReport: () => void;
+  onOpenReport: (month: string) => void;
 }) {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const maxSen = cashChartMaxSen(cash.daily);
@@ -582,7 +582,7 @@ function CashBalancePanel({
           <button className="summary-text-action" type="button" onClick={() => onOpenCash(cash.period.month)}>
             Lihat buku kas <span aria-hidden="true">›</span>
           </button>
-          <button className="summary-text-action" type="button" onClick={onOpenReport}>
+          <button className="summary-text-action" type="button" onClick={() => onOpenReport(cash.period.month)}>
             Laporan kas <span aria-hidden="true">›</span>
           </button>
         </div>
