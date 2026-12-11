@@ -1850,13 +1850,31 @@ select:focus-visible {
   text-align: left;
 }
 
+.summary-cash-panel {
+  container-type: inline-size;
+  container-name: summary-cash;
+}
+
 .summary-cash-metrics {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-content: start;
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid var(--summary-separator);
+}
+
+@container summary-cash (min-width: 520px) {
+  .summary-cash-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container summary-cash (min-width: 940px) {
+  .summary-cash-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .summary-cash-metrics span {
@@ -2012,14 +2030,6 @@ select:focus-visible {
 }
 
 @media (min-width: 720px) {
-  .summary-cash-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .summary-cash-closing {
-    grid-column: 1 / -1;
-  }
-
   .summary-main-grid,
   .summary-secondary-grid {
     grid-auto-rows: 1fr;
@@ -2043,14 +2053,6 @@ select:focus-visible {
 
   .summary-layout > .summary-secondary-grid {
     grid-column: 1;
-  }
-
-  .summary-cash-metrics {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .summary-cash-closing {
-    grid-column: auto;
   }
 
   .summary-secondary-grid {
