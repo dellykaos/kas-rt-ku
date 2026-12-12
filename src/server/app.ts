@@ -1,6 +1,6 @@
 import { randomBytes, createHash } from 'node:crypto';
 import argon2 from 'argon2';
-import { asc, desc, eq, inArray, lt } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { getConnInfo } from '@hono/node-server/conninfo';
@@ -60,6 +60,27 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
   const api = new Hono<{ Variables: Variables }>();
   const loginAttemptsByIp = new Map<string, number[]>();
   let loginAttemptsForAccount: number[] = [];
+  const consumeLoginAttempt = (c: Context): boolean => {
+    const key = clientKey(c);
+    const nowMs = Date.now();
+    const attemptsForIp = (loginAttemptsByIp.get(key) ?? []).filter((time) => nowMs - time < loginWindowMs);
+    loginAttemptsForAccount = loginAttemptsForAccount.filter((time) => nowMs - time < loginWindowMs);
+    if (attemptsForIp.length >= loginMaxAttempts || loginAttemptsForAccount.length >= loginMaxAttempts) {
+      loginAttemptsByIp.set(key, attemptsForIp);
+      return false;
+    }
+    attemptsForIp.push(nowMs);
+    loginAttemptsForAccount.push(nowMs);
+    loginAttemptsByIp.set(key, attemptsForIp);
+    return true;
+  };
+
+  api.use('*', async (c, next) => {
+    if (isChangePassphrasePath(c.req.path)) {
+      c.header('Cache-Control', 'no-store');
+    }
+    await next();
+  });
 
   api.use('*', async (c, next) => {
     if (isPublicAuthPath(c.req.path)) {
@@ -103,17 +124,9 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
   });
 
   api.post('/auth/login', async (c) => {
-    const key = clientKey(c);
-    const now = Date.now();
-    const attemptsForIp = (loginAttemptsByIp.get(key) ?? []).filter((time) => now - time < loginWindowMs);
-    loginAttemptsForAccount = loginAttemptsForAccount.filter((time) => now - time < loginWindowMs);
-    if (attemptsForIp.length >= loginMaxAttempts || loginAttemptsForAccount.length >= loginMaxAttempts) {
-      loginAttemptsByIp.set(key, attemptsForIp);
+    if (!consumeLoginAttempt(c)) {
       return c.json({ error: 'Terlalu banyak percobaan masuk. Coba lagi satu menit kemudian.' }, 429);
     }
-    attemptsForIp.push(now);
-    loginAttemptsForAccount.push(now);
-    loginAttemptsByIp.set(key, attemptsForIp);
 
     const body = await parseJson(c.req.raw);
     const passphrase = typeof body.passphrase === 'string' ? body.passphrase : '';
@@ -122,7 +135,106 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       return c.json({ error: 'Passphrase salah.' }, 401);
     }
 
-    createSession(c, db, user.id);
+    const session = createSessionMaterial(user.id);
+    const sessionAccepted = db.transaction((tx) => {
+      const currentUser = tx.select().from(users).where(eq(users.id, user.id)).get();
+      if (!currentUser || currentUser.passphraseHash !== user.passphraseHash) {
+        return false;
+      }
+      tx.insert(sessions).values(session).run();
+      return true;
+    }, { behavior: 'immediate' });
+    if (!sessionAccepted) {
+      return c.json({ error: 'Passphrase salah.' }, 401);
+    }
+    setSessionCookie(c, session.token);
+    return c.json({ ok: true });
+  });
+
+  api.post('/auth/change-passphrase', async (c) => {
+    if (c.req.header('sec-fetch-site')?.toLowerCase() === 'cross-site'
+      || c.req.header('x-kasrt-request') !== 'change-passphrase') {
+      return c.json({ error: 'Permintaan tidak diizinkan.' }, 403);
+    }
+    if (!isJsonContentType(c.req.header('content-type'))) {
+      return c.json({ error: 'Format permintaan tidak didukung.' }, 415);
+    }
+    if (isDemoMode(db)) {
+      return c.json({ error: 'Ganti passphrase tidak tersedia di mode demo.' }, 403);
+    }
+    if (!consumeLoginAttempt(c)) {
+      return c.json({ error: 'Terlalu banyak percobaan masuk. Coba lagi satu menit kemudian.' }, 429);
+    }
+
+    const body = await parseJson(c.req.raw);
+    if (typeof body.currentPassphrase !== 'string' || typeof body.newPassphrase !== 'string') {
+      return c.json({ error: 'Body harus berisi currentPassphrase dan newPassphrase sebagai string.' }, 400);
+    }
+    const { currentPassphrase, newPassphrase } = body;
+    const newPassphraseError = validatePassphrase(newPassphrase);
+    if (newPassphraseError) {
+      return c.json({ error: newPassphraseError, field: 'new' }, 400);
+    }
+
+    const user = c.get('user');
+    let currentMatches = false;
+    try {
+      currentMatches = await argon2.verify(user.passphraseHash, currentPassphrase);
+    } catch {
+      return c.json({ error: 'Passphrase tidak dapat diganti. Coba lagi.' }, 500);
+    }
+    if (!currentMatches) {
+      return c.json({ error: 'Passphrase saat ini salah.', field: 'current' }, 400);
+    }
+    if (newPassphrase === currentPassphrase) {
+      return c.json({ error: 'Passphrase baru harus berbeda dari yang sekarang.', field: 'new' }, 400);
+    }
+
+    let newPassphraseHash: string;
+    try {
+      newPassphraseHash = await argon2.hash(newPassphrase, { type: argon2.argon2id });
+    } catch {
+      return c.json({ error: 'Passphrase tidak dapat diganti. Coba lagi.' }, 500);
+    }
+
+    const token = getCookie(c)[sessionCookieName];
+    if (!token) {
+      return c.json({ error: 'Sesi tidak valid. Silakan masuk kembali.' }, 401);
+    }
+    const session = createSessionMaterial(user.id);
+    let rotation: 'ok' | 'session' | 'conflict';
+    try {
+      rotation = db.transaction((tx) => {
+        const currentSession = tx.select().from(sessions).where(eq(sessions.tokenHash, hashToken(token))).get();
+        if (!currentSession || new Date(currentSession.expiresAt).getTime() <= Date.now()) {
+          return 'session' as const;
+        }
+        const currentUser = tx.select().from(users).where(eq(users.id, user.id)).get();
+        if (!currentUser || currentUser.passphraseHash !== user.passphraseHash) {
+          return 'conflict' as const;
+        }
+        const updated = tx.update(users)
+          .set({ passphraseHash: newPassphraseHash })
+          .where(and(eq(users.id, user.id), eq(users.passphraseHash, user.passphraseHash)))
+          .run();
+        if (updated.changes !== 1) {
+          return 'conflict' as const;
+        }
+        tx.delete(sessions).where(eq(sessions.userId, user.id)).run();
+        tx.insert(sessions).values(session).run();
+        return 'ok' as const;
+      }, { behavior: 'immediate' });
+    } catch {
+      return c.json({ error: 'Passphrase tidak dapat diganti. Coba lagi.' }, 500);
+    }
+
+    if (rotation === 'session') {
+      return c.json({ error: 'Sesi tidak valid. Silakan masuk kembali.' }, 401);
+    }
+    if (rotation === 'conflict') {
+      return c.json({ error: 'Passphrase sedang diubah di perangkat lain. Muat ulang lalu coba lagi.' }, 409);
+    }
+    setSessionCookie(c, session.token);
     return c.json({ ok: true });
   });
 
@@ -1718,6 +1830,14 @@ function isPublicAuthPath(path: string): boolean {
   return path === '/auth/setup' || path === '/auth/login' || path === '/api/auth/setup' || path === '/api/auth/login';
 }
 
+function isChangePassphrasePath(path: string): boolean {
+  return path === '/auth/change-passphrase' || path === '/api/auth/change-passphrase';
+}
+
+function isJsonContentType(contentType: string | undefined): boolean {
+  return contentType?.split(';')[0]?.trim().toLowerCase() === 'application/json';
+}
+
 function countUsers(db: AppDatabase): number {
   return db.select().from(users).all().length;
 }
@@ -1736,20 +1856,38 @@ function userForSession(db: AppDatabase, token: string): UserRow | null {
   return db.select().from(users).where(eq(users.id, session.userId)).get() ?? null;
 }
 
+type SessionMaterial = {
+  token: string;
+  tokenHash: string;
+  userId: number;
+  expiresAt: string;
+  createdAt: string;
+};
+
+function createSessionMaterial(userId: number): SessionMaterial {
+  const token = randomBytes(32).toString('base64url');
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + sessionMaxAgeSeconds * 1000);
+  return {
+    token,
+    tokenHash: hashToken(token),
+    userId,
+    expiresAt: expiresAt.toISOString(),
+    createdAt: now.toISOString()
+  };
+}
+
 function createSession(
   c: Context,
   db: AppDatabase,
   userId: number
 ) {
-  const token = randomBytes(32).toString('base64url');
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + sessionMaxAgeSeconds * 1000);
-  db.insert(sessions).values({
-    tokenHash: hashToken(token),
-    userId,
-    expiresAt: expiresAt.toISOString(),
-    createdAt: now.toISOString()
-  }).run();
+  const session = createSessionMaterial(userId);
+  db.insert(sessions).values(session).run();
+  setSessionCookie(c, session.token);
+}
+
+function setSessionCookie(c: Context, token: string) {
   setCookie(c, sessionCookieName, token, {
     path: '/',
     httpOnly: true,
