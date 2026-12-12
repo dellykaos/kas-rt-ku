@@ -316,10 +316,12 @@ export type CashSummary =
 
 export class ApiError extends Error {
   status: number;
+  field?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, field?: string) {
     super(message);
     this.status = status;
+    this.field = field;
   }
 }
 
@@ -336,7 +338,10 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
       ? body.error
       : 'Permintaan gagal.';
-    throw new ApiError(response.status, message);
+    const field = body && typeof body === 'object' && 'field' in body && typeof body.field === 'string'
+      ? body.field
+      : undefined;
+    throw new ApiError(response.status, message, field);
   }
   return body as T;
 }

@@ -434,7 +434,49 @@ fieldset > .field-help {
   font-size: 0.82rem;
 }
 
+.account-security {
+  margin-top: 22px;
+  scroll-margin-top: 88px;
+}
+
+.account-security form {
+  display: grid;
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.account-security .field {
+  min-width: 0;
+}
+
+.account-security input[aria-invalid="true"] {
+  border-color: var(--ink);
+}
+
+.account-security .button-row {
+  margin-top: 18px;
+}
+
+.account-security__note {
+  margin: 10px 0 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+.field-grid-two {
+  display: grid;
+  gap: 16px;
+}
+
 @media (min-width: 680px) {
+  .account-security .field-grid-two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .account-security .field--current {
+    max-width: calc(50% - 8px);
+  }
+
   .field-grid.two {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

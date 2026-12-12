@@ -10,6 +10,7 @@ import SummaryPage from './SummaryPage';
 import CashPage from './CashPage';
 import ReportGatePage from './ReportGatePage';
 import CashOpeningSettings from './CashOpeningSettings';
+import AccountSecuritySettings from './AccountSecuritySettings';
 
 type AuthState = 'loading' | 'setup' | 'login' | 'authenticated';
 type PageKey = 'ringkasan' | 'rumah' | 'pembayaran' | 'kas' | 'laporan' | 'tunggakan' | 'pengaturan' | 'impor';
@@ -217,7 +218,7 @@ export default function App() {
           {page === 'laporan' && <ReportGatePage key={reportInitialMonth ?? 'current'} initialMonth={reportInitialMonth} onOpenSettings={() => openPage('pengaturan')} />}
           {page === 'impor' && <BankImportPage />}
           {page === 'tunggakan' && <ArrearsPage />}
-          {page === 'pengaturan' && <SettingsPage />}
+          {page === 'pengaturan' && <SettingsPage demoMode={demoMode} onSessionExpired={() => setAuthState('login')} />}
         </main>
       </div>
 
@@ -344,7 +345,7 @@ function AuthScreen({ mode, demoMode, onAuthenticated }: { mode: 'setup' | 'logi
   );
 }
 
-function SettingsPage() {
+function SettingsPage({ demoMode, onSessionExpired }: { demoMode: boolean; onSessionExpired: () => void }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
@@ -463,6 +464,8 @@ function SettingsPage() {
         {message && <p className="form-success" role="status">{message}</p>}
         <button className="primary-button" type="submit" disabled={pending}>{pending ? 'Menyimpan…' : 'Simpan pengaturan'}</button>
       </form>
+
+      <AccountSecuritySettings demoMode={demoMode} onSessionExpired={onSessionExpired} />
     </section>
   );
 }
