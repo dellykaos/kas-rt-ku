@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { createDatabase } from './db/index.js';
-import { bankImports, bankTxMatches, householdStatusChanges, paymentAllocations, payments, settings, users, waReminders } from './db/schema.js';
+import { bankImports, bankTxMatches, householdImportBatches, householdMonthlyHistory, householdStatusChanges, paymentAllocations, payments, settings, users, waReminders } from './db/schema.js';
 
 function makeApp() {
   const database = createDatabase(':memory:');
@@ -1795,6 +1795,94 @@ describe('summary dues API', () => {
       coverage_ratio: 0
     });
 
+    close();
+  });
+});
+
+
+describe('household monthly history API', () => {
+  it('hanya membacakan riwayat rekap untuk pengguna terautentikasi dengan no-store dan tanpa field keuangan/provenance', async () => {
+    const { app, db, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+    const financialOutputs = async () => {
+      const getJson = async (path: string) => (await app.request(path, { headers: { cookie } })).json();
+      const [arrears, dues, cash] = await Promise.all([
+        getJson('/api/arrears?date=2026-12-10'),
+        getJson('/api/summary/dues?date=2026-12-10'),
+        getJson('/api/summary/cash')
+      ]);
+      return { arrears, dues, cash };
+    };
+    const beforeHistory = await financialOutputs();
+    db.insert(householdImportBatches).values({
+      id: 'batch-api-sintetis',
+      contractVersion: 2,
+      inputFingerprint: 'a'.repeat(64),
+      targetFingerprint: 'b'.repeat(64),
+      resultFingerprint: 'c'.repeat(64),
+      manifestSha256: 'd'.repeat(64),
+      payloadHash: 'e'.repeat(64),
+      operatorLabel: 'operator-sintetis',
+      insertedCount: 4,
+      excludedCount: 0,
+      createdAt: '2026-12-01T00:00:00.000Z'
+    }).run();
+    for (const [billMonth, semanticStatus] of [
+      ['2026-08', 'paid_historical'],
+      ['2026-09', 'unpaid'],
+      ['2026-10', 'vacant_not_billed'],
+      ['2026-11', 'pre_occupancy_not_billed']
+    ] as const) {
+      db.insert(householdMonthlyHistory).values({
+        householdId: household.id,
+        billMonth,
+        semanticStatus,
+        batchId: 'batch-api-sintetis',
+        provenanceRef: `evidence-${billMonth}`,
+        createdAt: '2026-12-01T00:00:00.000Z'
+      }).run();
+    }
+
+    const unauthenticated = await app.request(`/api/households/${household.id}/history`);
+    expect(unauthenticated.status).toBe(401);
+    const invalid = await app.request('/api/households/bukan-angka/history', { headers: { cookie } });
+    expect(invalid.status).toBe(404);
+    expect(await invalid.json()).toEqual({ error: 'Kavling tidak ditemukan.' });
+
+    expect(await financialOutputs()).toEqual(beforeHistory);
+
+    const response = await app.request(`/api/households/${household.id}/history`, { headers: { cookie } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const body = await response.json();
+    expect(body).toEqual({
+      household_id: household.id,
+      label: 'riwayat dari rekap, bukan kas',
+      history: [
+        { bill_month: '2026-08', semantic_status: 'paid_historical' },
+        { bill_month: '2026-09', semantic_status: 'unpaid' },
+        { bill_month: '2026-10', semantic_status: 'vacant_not_billed' },
+        { bill_month: '2026-11', semantic_status: 'pre_occupancy_not_billed' }
+      ]
+    });
+    expect(JSON.stringify(body)).not.toContain('amount');
+    expect(JSON.stringify(body)).not.toContain('evidence-');
+    expect(JSON.stringify(body)).not.toContain('batch-api');
+
+    const removed = await app.request(`/api/households/${household.id}`, { method: 'DELETE', headers: { cookie } });
+    expect(removed.status).toBe(400);
+    expect(await removed.json()).toEqual({ error: 'Kavling yang sudah memiliki riwayat rekap tidak dapat dihapus.' });
+    close();
+  });
+
+  it('membedakan ketiadaan riwayat dari status unpaid', async () => {
+    const { app, close } = makeApp();
+    const cookie = await authedCookie(app);
+    const household = await createHouseholdForPayment(app, cookie);
+    const response = await app.request(`/api/households/${household.id}/history`, { headers: { cookie } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ household_id: household.id, label: 'riwayat dari rekap, bukan kas', history: [] });
     close();
   });
 });

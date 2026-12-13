@@ -1,11 +1,24 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, ApiError, type Household, type HouseholdImportResult, type HouseStatus } from './api';
+import { api, ApiError, type Household, type HouseholdImportResult, type HouseholdMonthlyHistoryResponse, type HouseholdMonthlyHistoryStatus, type HouseStatus } from './api';
 import { emptyHouseholdForm, householdPayloadFromForm, householdToForm, type HouseholdFormValues } from './household-form';
 import { statusAt } from '../shared/domain.js';
 
 type StatusDraft = {
   status: HouseStatus;
   effective_month: string;
+};
+
+
+type MonthlyHistoryState =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'loaded'; rows: HouseholdMonthlyHistoryResponse['history'] };
+
+const monthlyHistoryLabels: Record<HouseholdMonthlyHistoryStatus, string> = {
+  paid_historical: 'Lunas menurut rekap',
+  unpaid: 'Belum bayar menurut rekap',
+  vacant_not_billed: 'Kosong tidak ditagih',
+  pre_occupancy_not_billed: 'Sebelum hunian tidak ditagih'
 };
 
 const statusLabels: Record<HouseStatus, string> = {
@@ -27,6 +40,8 @@ export default function HouseholdsPage({ focusHouseholdId }: { focusHouseholdId?
   const [statusDrafts, setStatusDrafts] = useState<Record<number, StatusDraft>>({});
   const [csv, setCsv] = useState('');
   const [importResult, setImportResult] = useState<HouseholdImportResult | null>(null);
+  const [monthlyHistory, setMonthlyHistory] = useState<Record<number, MonthlyHistoryState>>({});
+  const [openHistoryId, setOpenHistoryId] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
@@ -62,6 +77,26 @@ export default function HouseholdsPage({ focusHouseholdId }: { focusHouseholdId?
   function resetForm() {
     setForm(emptyHouseholdForm);
     setEditingId(null);
+  }
+
+
+  async function toggleMonthlyHistory(household: Household) {
+    const nextOpen = openHistoryId === household.id ? null : household.id;
+    setOpenHistoryId(nextOpen);
+    if (nextOpen === null || monthlyHistory[household.id]) return;
+    setMonthlyHistory((current) => ({ ...current, [household.id]: { status: 'loading' } }));
+    try {
+      const response = await api<HouseholdMonthlyHistoryResponse>(`/api/households/${household.id}/history`);
+      setMonthlyHistory((current) => ({ ...current, [household.id]: { status: 'loaded', rows: response.history } }));
+    } catch (caught) {
+      setMonthlyHistory((current) => ({
+        ...current,
+        [household.id]: {
+          status: 'error',
+          message: caught instanceof ApiError ? caught.message : 'Riwayat rekap tidak dapat dimuat.'
+        }
+      }));
+    }
   }
 
   async function submitHousehold(event: FormEvent<HTMLFormElement>) {
@@ -251,6 +286,7 @@ export default function HouseholdsPage({ focusHouseholdId }: { focusHouseholdId?
               const changes = household.status_changes.map((row) => ({ status: row.status, effectiveMonth: row.effective_month }));
               const activeStatus = statusAt(changes, currentMonth());
               const draft = statusDraftFor(household);
+              const historyState = monthlyHistory[household.id];
               return (
                 <article
                   className={focusHouseholdId === household.id ? 'household-card household-card-focused' : 'household-card'}
@@ -295,6 +331,40 @@ export default function HouseholdsPage({ focusHouseholdId }: { focusHouseholdId?
                       </label>
                       <button className="quiet-button" type="submit">Tambah status</button>
                     </form>
+                  </div>
+
+                  <div className="monthly-history" id={`monthly-history-${household.id}`}>
+                    <button
+                      className="quiet-button"
+                      type="button"
+                      aria-expanded={openHistoryId === household.id}
+                      aria-controls={`monthly-history-panel-${household.id}`}
+                      onClick={() => void toggleMonthlyHistory(household)}
+                    >
+                      {openHistoryId === household.id ? 'Tutup riwayat rekap' : 'Lihat riwayat rekap'}
+                    </button>
+                    {openHistoryId === household.id && (
+                      <div className="monthly-history-panel" id={`monthly-history-panel-${household.id}`}>
+                        <h3>Riwayat rekap bulanan</h3>
+                        <p className="monthly-history-label">riwayat dari rekap, bukan kas</p>
+                        {!historyState || historyState.status === 'loading' ? (
+                          <p className="loading">Memuat riwayat rekap…</p>
+                        ) : historyState.status === 'error' ? (
+                          <p className="form-error" role="alert">{historyState.message}</p>
+                        ) : historyState.rows.length === 0 ? (
+                          <p>Belum ada riwayat rekap untuk kavling ini. Ketiadaan data bukan status belum bayar.</p>
+                        ) : (
+                          <ol>
+                            {historyState.rows.map((row) => (
+                              <li key={row.bill_month}>
+                                <span>{row.bill_month}</span>
+                                <strong className={`history-status history-${row.semantic_status}`}>{monthlyHistoryLabels[row.semantic_status]}</strong>
+                              </li>
+                            ))}
+                          </ol>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="button-row card-actions">

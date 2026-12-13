@@ -27,6 +27,15 @@ export type Household = {
   status_changes: HouseholdStatusChange[];
 };
 
+
+export type HouseholdMonthlyHistoryStatus = 'paid_historical' | 'unpaid' | 'vacant_not_billed' | 'pre_occupancy_not_billed';
+
+export type HouseholdMonthlyHistoryResponse = {
+  household_id: number;
+  label: 'riwayat dari rekap, bukan kas';
+  history: Array<{ bill_month: string; semantic_status: HouseholdMonthlyHistoryStatus }>;
+};
+
 export type HouseholdPayload = {
   house_number: number;
   house_letter: string;

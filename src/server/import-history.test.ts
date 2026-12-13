@@ -167,6 +167,7 @@ function target(overrides: Partial<ImportTargetSnapshot> = {}): ImportTargetSnap
     cashOpening: { status: 'confirmed', month: '2026-12', confirmedAt: '2026-11-20T00:00:00.000Z' },
     households: [],
     paymentAllocations: [],
+    monthlyHistory: [],
     ...overrides
   };
 }
@@ -212,36 +213,35 @@ describe('analisis dry-run impor historis', () => {
     expect(result.records.find((record) => record.canonicalHouseKey === '1' && record.billMonth === '2023-01')).toMatchObject({
       lexicalClass: 'positive_like',
       semanticStatus: 'paid_historical',
-      disposition: 'candidate',
-      plannedCreditKind: 'historical_paid'
+      disposition: 'candidate'
     });
     expect(result.records.find((record) => record.canonicalHouseKey === '1' && record.billMonth === '2023-02')).toMatchObject({
       lexicalClass: 'unpaid_like',
       semanticStatus: 'unpaid',
-      disposition: 'candidate',
-      plannedCreditKind: null
+      disposition: 'candidate'
     });
     expect(result.records.find((record) => record.canonicalHouseKey === '1' && record.billMonth === '2023-03')).toMatchObject({
       lexicalClass: 'vacant_like',
       semanticStatus: 'vacant_not_billed',
-      disposition: 'candidate',
-      plannedCreditKind: 'historical_vacant_not_billed'
+      disposition: 'candidate'
     });
     expect(result.records.find((record) => record.canonicalHouseKey === '1' && record.billMonth === '2022-11')).toMatchObject({
       lexicalClass: 'pre_occupancy',
       semanticStatus: 'pre_occupancy_not_billed',
-      disposition: 'candidate',
-      plannedCreditKind: 'historical_preoccupancy_not_billed'
+      disposition: 'candidate'
     });
     const blank = result.records.find((record) => record.canonicalHouseKey === '2' && record.billMonth === '2023-01');
     expect(blank).toMatchObject({ lexicalClass: 'blank', semanticStatus: 'unknown', disposition: 'held' });
     expect(result.counts.unknown).toBeGreaterThan(0);
   });
 
-  it('tidak menghasilkan kandidat untuk Januari sampai Oktober 2022', () => {
+  it('tidak menghasilkan kandidat untuk Januari sampai Oktober 2022 atau Januari 2027', () => {
     const result = analyzeOne(makeWorkbook('coverage'));
     expect(result.records.some((record) => record.billMonth < '2022-11')).toBe(false);
     expect(result.records.filter((record) => record.billMonth === '2022-10')).toHaveLength(0);
+    expect(coverageMonths()).toContain('2026-12');
+    expect(coverageMonths()).not.toContain('2027-01');
+    expect(result.records.some((record) => record.billMonth >= '2027-01')).toBe(false);
   });
 
   it('positive tanpa tanggal atau amount tetap candidate dengan warning, bukan hold', () => {
@@ -288,7 +288,6 @@ describe('analisis dry-run impor historis', () => {
     const result = analyzeOne(makeWorkbook('correction-note', { statuses }));
     const record = result.records.find((entry) => entry.canonicalHouseKey === '1' && entry.billMonth === '2024-02');
     expect(record?.disposition).toBe('held');
-    expect(record?.plannedCreditKind).toBeNull();
     expect(record?.flags).toContainEqual({ code: 'correction_note', severity: 'hold' });
   });
 
@@ -397,7 +396,7 @@ describe('analisis dry-run impor historis', () => {
   it('memetakan household existing secara eksplisit dan menahan allocation aktif pada bulan yang sama', () => {
     const statuses = { [keyForMonth('2024-03', '1')]: { token: 'PAIDTOKEN', amount: 200000 } };
     const result = analyzeOne(makeWorkbook('existing-allocation', { statuses }), target({
-      households: [{ id: 10, houseNumber: 1, houseLetter: '', label: '1', uniqueCode: 10, billingStartMonth: '2023-01' }],
+      households: [{ id: 10, houseNumber: 1, houseLetter: '', label: '1', uniqueCode: 10, billingStartMonth: '2023-01', openingArrearsMonths: 0 }],
       paymentAllocations: [{ paymentId: 99, householdId: 10, billMonth: '2024-03', amountSen: 20_000_000 }]
     }));
     expect(result.households.find((household) => household.canonicalHouseKey === '1')).toMatchObject({ mapping: 'existing', householdId: 10 });
@@ -407,10 +406,22 @@ describe('analisis dry-run impor historis', () => {
     expect(result.households.filter((household) => household.mapping === 'planned-create')).toHaveLength(46);
   });
 
+
+  it('riwayat yang sudah tersimpan menjadi konflik blocking pada dry-run ulang', () => {
+    const statuses = { [keyForMonth('2024-03', '1')]: { token: 'PAIDTOKEN', amount: 200000 } };
+    const result = analyzeOne(makeWorkbook('existing-history', { statuses }), target({
+      households: [{ id: 10, houseNumber: 1, houseLetter: '', label: '1', uniqueCode: 10, billingStartMonth: '2023-01', openingArrearsMonths: 0 }],
+      monthlyHistory: [{ householdId: 10, billMonth: '2024-03', semanticStatus: 'paid_historical', batchId: 'batch-lama' }]
+    }));
+    const record = result.records.find((entry) => entry.canonicalHouseKey === '1' && entry.billMonth === '2024-03');
+    expect(record?.disposition).toBe('held');
+    expect(record?.flags).toContainEqual({ code: 'existing_history_conflict', severity: 'blocking' });
+  });
+
   it('alokasi yang sudah net-zero oleh reversal tidak menjadi konflik', () => {
     const statuses = { [keyForMonth('2024-03', '1')]: { token: 'PAIDTOKEN', amount: 200000 } };
     const result = analyzeOne(makeWorkbook('reversed-allocation', { statuses }), target({
-      households: [{ id: 10, houseNumber: 1, houseLetter: '', label: '1', uniqueCode: 10, billingStartMonth: '2023-01' }],
+      households: [{ id: 10, houseNumber: 1, houseLetter: '', label: '1', uniqueCode: 10, billingStartMonth: '2023-01', openingArrearsMonths: 0 }],
       paymentAllocations: [
         { paymentId: 99, householdId: 10, billMonth: '2024-03', amountSen: 20_000_000 },
         { paymentId: 100, householdId: 10, billMonth: '2024-03', amountSen: -20_000_000 }
@@ -418,6 +429,40 @@ describe('analisis dry-run impor historis', () => {
     }));
     const record = result.records.find((entry) => entry.canonicalHouseKey === '1' && entry.billMonth === '2024-03');
     expect(record?.disposition).toBe('candidate');
+  });
+
+
+  it('rekonsiliasi privat membandingkan unpaid dalam coverage sebelum billingStartMonth dengan opening arrears', () => {
+    const statuses = {
+      [keyForMonth('2026-09', '1')]: { token: 'UNPAIDTOKEN' },
+      [keyForMonth('2026-10', '1')]: { token: 'UNPAIDTOKEN' }
+    };
+    const result = analyzeOne(makeWorkbook('reconciliation-match', { statuses }), target({
+      households: [{ id: 10, houseNumber: 1, houseLetter: '', label: '1', uniqueCode: 10, billingStartMonth: '2026-12', openingArrearsMonths: 2 }]
+    }));
+    const reconciliation = result.reconciliation.find((row) => row.canonicalHouseKey === '1');
+    expect(reconciliation).toMatchObject({
+      comparison: 'match',
+      openingArrearsMonths: 2,
+      unpaidMonthsInCoverage: 2,
+      coverageStartMonth: '2022-11',
+      coverageEndMonth: '2026-11'
+    });
+    expect(reconciliation?.limitation).toContain('Perbandingan hanya jumlah bulan');
+    expect(reconciliation?.limitation).toContain('bukan izin koreksi otomatis');
+  });
+
+  it('rekonsiliasi menandai beda tanpa koreksi otomatis dan mapping hilang sebagai not_comparable', () => {
+    const statuses = {
+      [keyForMonth('2026-08', '1')]: { token: 'UNPAIDTOKEN' },
+      [keyForMonth('2026-09', '1')]: { token: 'UNPAIDTOKEN' },
+      [keyForMonth('2026-10', '1')]: { token: 'UNPAIDTOKEN' }
+    };
+    const result = analyzeOne(makeWorkbook('reconciliation-mismatch', { statuses }), target({
+      households: [{ id: 10, houseNumber: 1, houseLetter: '', label: '1', uniqueCode: 10, billingStartMonth: '2026-12', openingArrearsMonths: 2 }]
+    }));
+    expect(result.reconciliation.find((row) => row.canonicalHouseKey === '1')).toMatchObject({ comparison: 'mismatch', unpaidMonthsInCoverage: 3, openingArrearsMonths: 2 });
+    expect(result.reconciliation.find((row) => row.canonicalHouseKey === '2')).toMatchObject({ comparison: 'not_comparable', unpaidMonthsInCoverage: null, openingArrearsMonths: null });
   });
 
   it('menandai hardship tingkat rumah sebagai warning dari kontrol tanpa pemutihan otomatis', () => {
@@ -466,7 +511,7 @@ describe('analisis dry-run impor historis', () => {
     const statuses = { [keyForMonth('2024-01', '1')]: { token: 'TOKENASING' } };
     const result = analyzeOne(makeWorkbook('unknown-token', { statuses }));
     const record = result.records.find((entry) => entry.canonicalHouseKey === '1' && entry.billMonth === '2024-01');
-    expect(record).toMatchObject({ lexicalClass: 'ambiguous', semanticStatus: 'unknown', disposition: 'held', plannedCreditKind: null });
+    expect(record).toMatchObject({ lexicalClass: 'ambiguous', semanticStatus: 'unknown', disposition: 'held' });
   });
 });
 
