@@ -109,7 +109,7 @@ describe('performPassphraseReset', () => {
   it('menolak database mode demo tanpa mengubah hash atau sesi', async () => {
     const { db, close, oldHash } = await makeDatabase({ demo: true });
 
-    await expect(performPassphraseReset(db, newPassphrase, newPassphrase)).rejects.toThrow('mode demo');
+    await expect(performPassphraseReset(db, newPassphrase, newPassphrase)).rejects.toThrow('Reset passphrase tidak tersedia untuk database mode demo. Untuk memulai ulang database demo, jalankan pnpm seed:demo -- --force.');
 
     expect(db.select().from(users).get()?.passphraseHash).toBe(oldHash);
     expect(sessionCount(db)).toBe(2);

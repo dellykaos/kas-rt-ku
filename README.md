@@ -166,8 +166,8 @@ Bila passphrase benar-benar lupa, jalankan perintah operator ini dari terminal M
 Perintah mengubah passphrase user `bendahara` pada database aplikasi utama di volume `kasrt-data` dan menghapus semua sesi login. Helper berjalan di dalam image `app`, jadi image harus sudah dibangun dari versi yang memuat perintah ini (deployment normal memakai `docker compose up -d --build`). Urutannya:
 
 1. Perintah menolak argumen tambahan dan stdin non-TTY, lalu meminta konfirmasi dengan mengetik `RESET`. Input lain membatalkan tanpa backup dan tanpa perubahan.
-2. Backup volume dibuat lebih dulu lewat `scripts/backup.sh`. Secara default arsip disimpan di `$HOME/kasrt-backups`, di luar repo; lokasi dapat diganti dengan `BACKUP_DIR=/path/backup`.
-3. Untuk volume produksi `kasrt-data`, service `app` dihentikan selama reset lalu dijalankan kembali, termasuk bila reset gagal.
+2. Backup volume dibuat lebih dulu lewat `scripts/backup.sh`. Secara default arsip disimpan di `$HOME/kasrt-backups`, di luar repo; lokasi dapat diganti dengan `BACKUP_DIR=/path/backup`, tetapi path hasil resolve harus tetap di luar repo. Volume target juga harus sudah ada; perintah tidak membuat volume baru.
+3. Untuk volume produksi `kasrt-data`, service `app` dihentikan selama reset lalu dijalankan kembali, termasuk bila reset gagal. Bila service gagal dijalankan kembali, perintah keluar dengan status nonzero dan pesan apakah reset database sudah commit.
 4. Passphrase baru diketik dua kali pada prompt tersembunyi. Passphrase tidak dibaca dari argumen, variabel lingkungan, atau stdin non-TTY. Aturan panjangnya sama dengan aplikasi: minimal 8 karakter.
 5. Perintah menolak database mode demo, database tanpa user, dan database dengan lebih dari satu user.
 

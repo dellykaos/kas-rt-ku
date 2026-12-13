@@ -46,7 +46,7 @@ function readResetGuard(db: Queryable): ResetGuard {
 
 function guardError(status: Exclude<ResetGuard['status'], 'ok'>): ResetPassphraseError {
   if (status === 'demo') {
-    return new ResetPassphraseError('Reset passphrase tidak tersedia untuk database mode demo.');
+    return new ResetPassphraseError('Reset passphrase tidak tersedia untuk database mode demo. Untuk memulai ulang database demo, jalankan pnpm seed:demo -- --force.');
   }
   if (status === 'no-users') {
     return new ResetPassphraseError('Database belum memiliki user. Buat passphrase lewat layar setup aplikasi.');
