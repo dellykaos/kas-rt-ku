@@ -80,7 +80,7 @@ pnpm seed:demo -- --db ./data/demo.db --force
 
 `--force` hanya untuk file database demo. Script menolak path production `data/kas-rt.db`, path `/data/kas-rt.db`, target di volume production `/data`, dan path yang sama dengan `DB_PATH` walaupun `--force` diberikan. Tidak ada tombol reset demo di UI.
 
-Flag `demo_mode` sengaja tidak menjadi pengaturan yang bisa diubah lewat API: `GET /settings` tidak membawanya dan `PUT /settings` menolaknya. Saat ini aplikasi tidak memiliki endpoint ganti passphrase; bila endpoint itu ditambahkan nanti, endpoint tersebut harus menolak perubahan saat mode demo aktif.
+Flag `demo_mode` sengaja tidak menjadi pengaturan yang bisa diubah lewat API: `GET /settings` tidak membawanya dan `PUT /settings` menolaknya. Endpoint ganti passphrase sudah tersedia di Pengaturan untuk database non-demo dan menolak perubahan saat mode demo aktif.
 
 ## Menjalankan dengan Docker
 
@@ -152,6 +152,32 @@ Untuk menguji restore ke volume lain tanpa menyentuh volume aktif:
 ```sh
 VOLUME_NAME=kasrt-restore-test ./scripts/restore.sh ./kasrt-backup-<tanggal>.tar.gz
 ```
+
+## Lupa passphrase
+
+Bila bendahara masih ingat passphrase lama, ganti passphrase dari halaman Pengaturan di aplikasi. Jalur itu tidak tersedia pada database mode demo.
+
+Bila passphrase benar-benar lupa, jalankan perintah operator ini dari terminal Mac host di direktori repo:
+
+```sh
+./scripts/reset-passphrase.sh
+```
+
+Perintah mengubah passphrase user `bendahara` pada database aplikasi utama di volume `kasrt-data` dan menghapus semua sesi login. Helper berjalan di dalam image `app`, jadi image harus sudah dibangun dari versi yang memuat perintah ini (deployment normal memakai `docker compose up -d --build`). Urutannya:
+
+1. Perintah menolak argumen tambahan dan stdin non-TTY, lalu meminta konfirmasi dengan mengetik `RESET`. Input lain membatalkan tanpa backup dan tanpa perubahan.
+2. Backup volume dibuat lebih dulu lewat `scripts/backup.sh`. Secara default arsip disimpan di `$HOME/kasrt-backups`, di luar repo; lokasi dapat diganti dengan `BACKUP_DIR=/path/backup`.
+3. Untuk volume produksi `kasrt-data`, service `app` dihentikan selama reset lalu dijalankan kembali, termasuk bila reset gagal.
+4. Passphrase baru diketik dua kali pada prompt tersembunyi. Passphrase tidak dibaca dari argumen, variabel lingkungan, atau stdin non-TTY. Aturan panjangnya sama dengan aplikasi: minimal 8 karakter.
+5. Perintah menolak database mode demo, database tanpa user, dan database dengan lebih dari satu user.
+
+Untuk menguji perintah terhadap volume disposable tanpa menyentuh data aktif:
+
+```sh
+VOLUME_NAME=kasrt-reset-test BACKUP_DIR=/path/backup ./scripts/reset-passphrase.sh
+```
+
+Pada volume selain `kasrt-data`, service `app` tidak dihentikan. Perintah ini hanya untuk operator yang memiliki akses terminal ke host Docker; tidak ada endpoint HTTP atau mekanisme reset jarak jauh.
 
 ## Case study
 

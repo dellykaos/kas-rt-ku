@@ -33,6 +33,7 @@ import {
   updateReceipt
 } from './cash-book.js';
 import { buildMonthlyReportFromDb } from './monthly-report-service.js';
+import { validatePassphrase } from './auth/passphrase-policy.js';
 
 const sessionCookieName = 'kasrt_session';
 const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
@@ -1928,13 +1929,6 @@ function isTrustedProxy(remoteAddress: string): boolean {
     .map((value) => value.trim())
     .filter(Boolean)
     .includes(remoteAddress);
-}
-
-function validatePassphrase(passphrase: string): string | null {
-  if (passphrase.length < 8) {
-    return 'Passphrase minimal 8 karakter.';
-  }
-  return null;
 }
 
 async function parseJson(request: Request): Promise<Record<string, unknown>> {
