@@ -9,6 +9,8 @@ export type ViewerExpenseDetailLine = Pick<Full['expenseDetails'][number], 'txDa
 export type ViewerTransferLine = Pick<Full['transfers'][number], 'txDate' | 'fromLabel' | 'toLabel' | 'amountSen'> & { label: string };
 
 export type ViewerReportAccount = {
+  accountId: string;
+  label: string;
   receipts: {
     duesSen: number;
     additionalDuesSen: number;
@@ -43,6 +45,8 @@ export type ReportReadyForRole = MonthlyReportReady | ViewerMonthlyReportReady;
 
 function projectAccount(account: Full['bca']): ViewerReportAccount {
   return {
+    accountId: account.accountId,
+    label: account.label,
     receipts: {
       duesSen: account.receipts.duesSen,
       additionalDuesSen: account.receipts.additionalDuesSen,

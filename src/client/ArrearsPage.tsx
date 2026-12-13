@@ -17,7 +17,7 @@ function todayString(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-export default function ArrearsPage() {
+export default function ArrearsPage({ readOnly = false }: { readOnly?: boolean } = {}) {
   const [date, setDate] = useState(todayString);
   const [result, setResult] = useState<RemindersResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -186,6 +186,7 @@ export default function ArrearsPage() {
                         <ReminderAction
                           row={row}
                           pending={pendingIds[row.household_id] === true}
+                          readOnly={readOnly}
                           note={notes[row.household_id] ?? ''}
                           manualWaUrl={manualWaLinks[row.household_id] ?? ''}
                           onClick={() => void handleReminderClick(row)}
@@ -228,6 +229,7 @@ export default function ArrearsPage() {
                     <ReminderAction
                       row={row}
                       pending={pendingIds[row.household_id] === true}
+                      readOnly={readOnly}
                       note={notes[row.household_id] ?? ''}
                       manualWaUrl={manualWaLinks[row.household_id] ?? ''}
                       onClick={() => void handleReminderClick(row)}
@@ -243,14 +245,18 @@ export default function ArrearsPage() {
   );
 }
 
-function ReminderAction({ row, pending, note, manualWaUrl, onClick }: {
+function ReminderAction({ row, pending, readOnly, note, manualWaUrl, onClick }: {
   row: ReminderRow;
   pending: boolean;
+  readOnly: boolean;
   note: string;
   manualWaUrl: string;
   onClick: () => void;
 }) {
   const warning = reminderWarningText(row);
+  if (readOnly) {
+    return null;
+  }
   return (
     <div className="reminder-action">
       <div className="reminder-action-row">

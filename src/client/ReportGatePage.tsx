@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
-import { api, ApiError, type MonthlyReportAccountSection, type MonthlyReportReady, type MonthlyReportResult } from './api';
+import { api, ApiError, type MonthlyReportAccountSection, type MonthlyReportReady, type MonthlyReportResult, type UserRole } from './api';
+import type { ReportReadyForRole, ViewerMonthlyReportReady, ViewerReportAccount } from '../shared/monthly-report-projection.js';
 import { bookMonth, formatRupiah, isValidMonth } from '../shared/domain.js';
 import { formatReportDate, formatReportMonth, monthlyReportWhatsappSummary } from '../shared/monthly-report-view.js';
 
@@ -31,11 +32,14 @@ function money(amountSen: number) {
   return <span className={amountSen < 0 ? 'report-money negative-amount' : 'report-money'}>{formatRupiah(amountSen)}</span>;
 }
 
-export default function ReportGatePage({ onOpenSettings, initialMonth }: { onOpenSettings: () => void; initialMonth?: string }) {
+type ReportResultForRole = MonthlyReportResult | ViewerMonthlyReportReady;
+type ReportAccountForRole = MonthlyReportAccountSection | ViewerReportAccount;
+
+export default function ReportGatePage({ onOpenSettings, initialMonth, role }: { onOpenSettings: () => void; initialMonth?: string; role: UserRole }) {
   const [month, setMonth] = useState(() => initialMonth && isValidMonth(initialMonth) ? initialMonth : bookMonth(todayString()));
   const [place, setPlace] = useState('');
   const [debouncedPlace, setDebouncedPlace] = useState('');
-  const [report, setReport] = useState<MonthlyReportResult | null>(null);
+  const [report, setReport] = useState<ReportResultForRole | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [monthError, setMonthError] = useState('');
@@ -66,7 +70,7 @@ export default function ReportGatePage({ onOpenSettings, initialMonth }: { onOpe
         if (debouncedPlace) {
           query.set('place', debouncedPlace);
         }
-        const result = await api<MonthlyReportResult>(`/api/reports/monthly?${query.toString()}`);
+        const result = await api<ReportResultForRole>(`/api/reports/monthly?${query.toString()}`);
         if (!cancelled) {
           setReport(result);
         }
@@ -90,9 +94,7 @@ export default function ReportGatePage({ onOpenSettings, initialMonth }: { onOpe
 
   function updatePlace(value: string) {
     setPlace(value);
-    setReport((current) => current?.status === 'ready'
-      ? { ...current, signature: { ...current.signature, place: value.trim() } }
-      : current);
+    setReport((current) => current);
   }
 
   async function copySummary() {
@@ -180,7 +182,7 @@ export default function ReportGatePage({ onOpenSettings, initialMonth }: { onOpe
           <h2>Saldo awal kas belum ditetapkan</h2>
           <p>Laporan diblokir agar tidak menampilkan saldo Rp0 palsu. Tetapkan bulan buku pertama serta saldo Rekening BCA dan Cash di Pengaturan terlebih dahulu.</p>
           <div className="button-row">
-            <button className="primary-button" type="button" onClick={onOpenSettings}>Buka Pengaturan</button>
+            {role !== 'viewer' && <button className="primary-button" type="button" onClick={onOpenSettings}>Buka Pengaturan</button>}
           </div>
         </div>
       )}
@@ -198,7 +200,7 @@ export default function ReportGatePage({ onOpenSettings, initialMonth }: { onOpe
   );
 }
 
-function MonthlyReportDocument({ report }: { report: MonthlyReportReady }) {
+function MonthlyReportDocument({ report }: { report: ReportReadyForRole }) {
   return (
     <article className="report-document" aria-label={`Laporan Kas Bulanan ${formatReportMonth(report.month)}`}>
       <section className="report-section report-title-section" aria-labelledby="report-section-1">
@@ -245,12 +247,12 @@ function MonthlyReportDocument({ report }: { report: MonthlyReportReady }) {
             </thead>
             <tbody>
               {report.transfers.length === 0 && <tr><td colSpan={5}>Tidak ada pindah dana pada periode ini.</td></tr>}
-              {report.transfers.map((transfer) => (
-                <tr key={transfer.id}>
+              {report.transfers.map((transfer, index) => (
+                <tr key={`transfer-${transfer.txDate}-${index}`}>
                   <td>{formatReportDate(transfer.txDate)}</td>
                   <td>{transfer.fromLabel}</td>
                   <td>{transfer.toLabel}</td>
-                  <td>{transfer.description}{transfer.entryKind === 'reversal' ? ' (koreksi)' : ''}</td>
+                  <td>{'description' in transfer ? transfer.description : transfer.label}{'entryKind' in transfer && transfer.entryKind === 'reversal' ? ' (koreksi)' : ''}</td>
                   <td className="numeric">{money(transfer.amountSen)}</td>
                 </tr>
               ))}
@@ -274,14 +276,18 @@ function MonthlyReportDocument({ report }: { report: MonthlyReportReady }) {
             <h3>Tempat dan tanggal</h3>
             <p><span>{report.signature.place || '________________'}</span>, {formatReportDate(report.signature.date)}</p>
           </div>
-          <div>
-            <h3>Bendahara</h3>
-            <p className="signature-name">{report.signature.treasurerName || '________________'}</p>
-          </div>
-          <div>
-            <h3>Wakil Bendahara</h3>
-            <p className="signature-name">{report.signature.deputyName || '________________'}</p>
-          </div>
+          {'treasurerName' in report.signature && (
+            <>
+              <div>
+                <h3>Bendahara</h3>
+                <p className="signature-name">{report.signature.treasurerName || '________________'}</p>
+              </div>
+              <div>
+                <h3>Wakil Bendahara</h3>
+                <p className="signature-name">{report.signature.deputyName || '________________'}</p>
+              </div>
+            </>
+          )}
         </div>
       </section>
 
@@ -294,12 +300,12 @@ function MonthlyReportDocument({ report }: { report: MonthlyReportReady }) {
             </thead>
             <tbody>
               {report.expenseDetails.length === 0 && <tr><td colSpan={5}>Tidak ada pengeluaran pada periode ini.</td></tr>}
-              {report.expenseDetails.map((expense) => (
-                <tr key={expense.id}>
+              {report.expenseDetails.map((expense, index) => (
+                <tr key={`expense-${expense.txDate}-${index}`}>
                   <td>{formatReportDate(expense.txDate)}</td>
                   <td>{expense.accountLabel}</td>
-                  <td>{expense.categoryName}</td>
-                  <td>{expense.description}{expense.entryKind === 'reversal' ? ' (koreksi)' : ''}</td>
+                  <td>{'categoryName' in expense ? expense.categoryName : expense.label}</td>
+                  <td>{'description' in expense ? expense.description : expense.label}{'entryKind' in expense && expense.entryKind === 'reversal' ? ' (koreksi)' : ''}</td>
                   <td className="numeric">{money(expense.amountSen)}</td>
                 </tr>
               ))}
@@ -318,7 +324,7 @@ function MonthlyReportDocument({ report }: { report: MonthlyReportReady }) {
             <tbody>
               {report.householdStatuses.length === 0 && <tr><td colSpan={4}>Belum ada data kavling.</td></tr>}
               {report.householdStatuses.map((household) => (
-                <tr key={household.householdId}>
+                <tr key={household.label}>
                   <th scope="row">{household.label}</th>
                   <td>{household.status}</td>
                   <td className="numeric">{household.remainingArrearsMonths} bulan</td>
@@ -355,23 +361,23 @@ function AccountBalanceTable({ rows, totalSen, totalLabel }: {
   );
 }
 
-function ReceiptsTable({ section }: { section: MonthlyReportAccountSection }) {
+function ReceiptsTable({ section }: { section: ReportAccountForRole }) {
   const rows: Array<{ key: string; date: string; label: string; description: string; amountSen: number }> = [
     { key: 'dues', date: '', label: 'Iuran warga', description: 'Alokasi bulan berjalan', amountSen: section.receipts.duesSen },
     { key: 'additional', date: '', label: 'Penambahan iuran', description: 'Tunggakan atau bulan berikutnya', amountSen: section.receipts.additionalDuesSen },
     { key: 'unique', date: '', label: 'Kode unik transfer', description: 'Selisih nominal transfer aktual', amountSen: section.receipts.uniqueCodeSen },
-    ...section.receipts.paymentCorrections.map((correction) => ({
-      key: `payment-correction-${correction.paymentId}`,
+    ...section.receipts.paymentCorrections.map((correction, index) => ({
+      key: `payment-correction-${index}`,
       date: correction.paidOn,
       label: correction.label,
-      description: `Payment #${correction.paymentId}`,
+      description: 'paymentId' in correction ? `Payment #${correction.paymentId}` : '',
       amountSen: correction.amountSen
     })),
-    ...section.receipts.otherIncome.map((income) => ({
-      key: `income-${income.id}`,
+    ...section.receipts.otherIncome.map((income, index) => ({
+      key: `income-${index}`,
       date: income.txDate,
       label: income.label,
-      description: income.description,
+      description: 'description' in income ? income.description : '',
       amountSen: income.amountSen
     }))
   ];
@@ -398,7 +404,7 @@ function ReceiptsTable({ section }: { section: MonthlyReportAccountSection }) {
   );
 }
 
-function ExpensesTable({ section }: { section: MonthlyReportAccountSection }) {
+function ExpensesTable({ section }: { section: ReportAccountForRole }) {
   return (
     <div className="report-table-wrap">
       <table className="report-table">
@@ -408,16 +414,16 @@ function ExpensesTable({ section }: { section: MonthlyReportAccountSection }) {
         <tbody>
           {section.expenses.byCategory.length === 0 && <tr><td colSpan={4}>Tidak ada pengeluaran pada periode ini.</td></tr>}
           {section.expenses.byCategory.map((category) => (
-            <Fragment key={category.categoryId ?? 'tanpa-kategori'}>
+            <Fragment key={category.categoryName}>
               <tr className="report-category-row">
                 <th colSpan={3} scope="rowgroup">{category.categoryName}</th>
                 <td className="numeric">{money(category.totalSen)}</td>
               </tr>
-              {category.items.map((item) => (
-                <tr key={item.id}>
+              {category.items.map((item, index) => (
+                <tr key={`${category.categoryName}-${item.txDate}-${index}`}>
                   <td>{formatReportDate(item.txDate)}</td>
-                  <td>{item.categoryName}</td>
-                  <td>{item.description}{item.entryKind === 'reversal' ? ' (koreksi)' : ''}</td>
+                  <td>{'categoryName' in item ? item.categoryName : category.categoryName}</td>
+                  <td>{'description' in item ? item.description : item.label}{'entryKind' in item && item.entryKind === 'reversal' ? ' (koreksi)' : ''}</td>
                   <td className="numeric">{money(item.amountSen)}</td>
                 </tr>
               ))}

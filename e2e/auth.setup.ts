@@ -6,6 +6,10 @@ const passphrase = 'passphrase-e2e-fiktif';
 
 setup('autentikasi bendahara untuk e2e', async ({ page }) => {
   await page.goto('/');
+  const usernameField = page.getByRole('textbox', { name: 'Username' });
+  if (await usernameField.isVisible().catch(() => false)) {
+    await usernameField.fill('bendahara');
+  }
   const passphraseField = page.getByRole('textbox', { name: 'Passphrase' });
   await expect(passphraseField).toBeVisible();
   await passphraseField.fill(passphrase);

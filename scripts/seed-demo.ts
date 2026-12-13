@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import argon2 from 'argon2';
 import { eq } from 'drizzle-orm';
 import { createApi } from '../src/server/app.js';
 import { createDatabase } from '../src/server/db/index.js';
@@ -26,7 +27,12 @@ import { demoCashExpenses, demoOtherIncome, demoTransfer } from './demo-data/cas
 import { demoHouseholds, type DemoHousehold } from './demo-data/households.js';
 import { buildDemoMutasiCsv } from './demo-data/mutasi-bca.js';
 
-export const demoPassphrase = 'demo-kasrt';
+export const demoPassphrases = {
+  bendahara: 'demo-kasrt',
+  rt: 'demo-rt',
+  viewer: 'demo-viewer'
+} as const;
+export const demoPassphrase = demoPassphrases.bendahara;
 const monthlyFeeSen = 20_000_000;
 const billingOpenDay = 25;
 const bookCutoffDay = 24;
@@ -417,6 +423,21 @@ export async function runSeedDemo(options: SeedDemoOptions): Promise<SeedDemoSum
       throw new Error(`POST /auth/setup gagal (${setupResponse.status}): ${setupText}`);
     }
     const cookie = cookieFrom(setupResponse);
+    const seedUserTime = seedNow.toISOString();
+    for (const user of [
+      { username: 'rt.demo', displayName: 'RT Contoh (Demo)', role: 'rt' as const, passphrase: demoPassphrases.rt },
+      { username: 'viewer.demo', displayName: 'Viewer Contoh (Demo)', role: 'viewer' as const, passphrase: demoPassphrases.viewer }
+    ]) {
+      db.insert(users).values({
+        username: user.username,
+        displayName: user.displayName,
+        role: user.role,
+        isActive: true,
+        authVersion: 1,
+        passphraseHash: await argon2.hash(user.passphrase, { type: argon2.argon2id }),
+        createdAt: seedUserTime
+      }).run();
+    }
 
     await apiJson(api, '/settings', {
       method: 'PUT',
@@ -662,7 +683,7 @@ async function main(): Promise<void> {
     const summary = await runSeedDemo(args);
     console.log(`Seed demo selesai di ${args.dbPath}: ${summary.householdCount} kavling, ${summary.paymentCount} pembayaran, ${summary.expenseCount} pengeluaran, ${summary.reminderCount} catatan WA.`);
     console.log(`CSV mutasi demo: ${summary.mutasiCsvPath}`);
-    console.log(`Passphrase demo: ${demoPassphrase}`);
+    console.log(`Passphrase demo: bendahara=${demoPassphrases.bendahara}, rt.demo=${demoPassphrases.rt}, viewer.demo=${demoPassphrases.viewer}`);
   } catch (error) {
     console.error(`Seed demo gagal: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;

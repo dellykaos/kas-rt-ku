@@ -179,7 +179,14 @@ describe('validasi target seed demo', () => {
 
     const database = createDatabase(dbPath);
     expect(database.db.select().from(households).all()).toHaveLength(46);
-    expect(database.db.select().from(users).all()).toHaveLength(1);
+    const demoUsers = database.db.select().from(users).all();
+    expect(demoUsers).toHaveLength(3);
+    expect(Object.fromEntries(demoUsers.map((row) => [row.username, row.role]))).toEqual({
+      bendahara: 'bendahara',
+      'rt.demo': 'rt',
+      'viewer.demo': 'viewer'
+    });
+    expect(demoUsers.every((row) => row.isActive)).toBe(true);
     database.close();
   });
 
@@ -373,6 +380,19 @@ describe('seed demo end-to-end', () => {
     });
     expect(login.status).toBe(200);
     const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0];
+
+    const userMutation = await api.request('/users', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie, 'x-kasrt-request': 'users' },
+      body: JSON.stringify({ username: 'viewer2', displayName: 'Viewer 2', role: 'viewer', passphrase: 'passphrase-baru-1' })
+    });
+    expect(userMutation.status).toBe(403);
+    const demoPassphraseChange = await api.request('/auth/change-passphrase', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie, 'x-kasrt-request': 'change-passphrase' },
+      body: JSON.stringify({ currentPassphrase: 'demo-kasrt', newPassphrase: 'passphrase-baru-1' })
+    });
+    expect(demoPassphraseChange.status).toBe(403);
 
     const opening = readCashOpening(db);
     expect(opening.status).toBe('confirmed');

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError, type CashSummary, type DuesSummary, type Household, type Settings } from './api';
+import { api, ApiError, type CashSummary, type DuesSummary, type Household, type UserRole } from './api';
 import {
   arrearsBarPercent,
   cashBalanceSparklinePoints,
@@ -16,7 +16,7 @@ import {
   summaryCoveragePercent,
   summaryCoverageText,
 } from './summary-page';
-import { bookMonth, formatRupiah } from '../shared/domain.js';
+import { formatRupiah } from '../shared/domain.js';
 
 function todayString(): string {
   const now = new Date();
@@ -51,13 +51,15 @@ export default function SummaryPage({
   onOpenArrears,
   onOpenCash,
   onOpenReport,
-  onOpenSettings
+  onOpenSettings,
+  role
 }: {
+  role: UserRole;
   onOpenHouseholds: () => void;
   onOpenHousehold: (householdId: number) => void;
   onOpenPayments: () => void;
   onOpenArrears: () => void;
-  onOpenCash: (month: string) => void;
+  onOpenCash?: (month: string) => void;
   onOpenReport: (month: string) => void;
   onOpenSettings: () => void;
 }) {
@@ -68,7 +70,6 @@ export default function SummaryPage({
   const [reloadToken, setReloadToken] = useState(0);
   const requestSequence = useRef(0);
 
-  const [settings, setSettings] = useState<Settings | null>(null);
   const [cash, setCash] = useState<CashSummary | null>(null);
   const [cashLoading, setCashLoading] = useState(true);
   const [cashError, setCashError] = useState('');
@@ -78,12 +79,6 @@ export default function SummaryPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [householdRows, setHouseholdRows] = useState<Household[] | null>(null);
   const householdRequestSequence = useRef(0);
-
-  useEffect(() => {
-    api<Settings>('/api/settings')
-      .then(setSettings)
-      .catch(() => setSettings(null));
-  }, []);
 
   useEffect(() => {
     const sequence = ++requestSequence.current;
@@ -112,11 +107,7 @@ export default function SummaryPage({
       });
   }, [date, reloadToken]);
 
-  const cashMonth = date
-    ? bookMonth(date, settings
-      ? { billingOpenDay: settings.billing_open_day, bookCutoffDay: settings.book_cutoff_day }
-      : { billingOpenDay: 25, bookCutoffDay: 24 })
-    : '';
+  const cashMonth = result?.book_month ?? '';
 
   useEffect(() => {
     const sequence = ++cashRequestSequence.current;
@@ -165,8 +156,10 @@ export default function SummaryPage({
       });
   }, [searchQuery]);
 
+  const isViewer = role === 'viewer';
+  const canOpenOperationalPages = role !== 'viewer';
   const hasHouseholds = (result?.household_count ?? 0) > 0;
-  const searchActive = searchQuery.trim() !== '';
+  const searchActive = !isViewer && searchQuery.trim() !== '';
   const searchResults = searchActive && householdRows ? filterHouseholdsByLabel(householdRows, searchQuery) : [];
   const readyCash: Extract<CashSummary, { status: 'ready' }> | null =
     !cashLoading && !cashError && cash?.status === 'ready' ? cash : null;
@@ -174,6 +167,7 @@ export default function SummaryPage({
   return (
     <section className="page-section summary-page" aria-labelledby="summary-title">
       <div className="summary-toolbar glass-surface" role="search">
+        {!isViewer && (
         <div className="summary-search-field">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <circle cx="11" cy="11" r="7" />
@@ -188,6 +182,7 @@ export default function SummaryPage({
             onChange={(event) => setSearchQuery(event.target.value)}
           />
         </div>
+        )}
         <div className="summary-date-field">
           <label htmlFor="summary-date">Tanggal posisi</label>
           <input
@@ -197,7 +192,7 @@ export default function SummaryPage({
             onChange={(event) => setDate(event.target.value)}
           />
         </div>
-        {hasHouseholds && (
+        {hasHouseholds && role === 'bendahara' && (
           <button className="summary-primary-action" type="button" onClick={onOpenPayments}>
             + Catat pembayaran
           </button>
@@ -255,9 +250,11 @@ export default function SummaryPage({
         <div className="summary-panel summary-empty">
           <h2>{cash.message}</h2>
           <p>Modul kas tidak menampilkan saldo sebelum saldo awal dikonfirmasi.</p>
-          <button className="summary-secondary-action" type="button" onClick={onOpenSettings}>
-            Buka Pengaturan
-          </button>
+          {!isViewer && (
+            <button className="summary-secondary-action" type="button" onClick={onOpenSettings}>
+              Buka Pengaturan
+            </button>
+          )}
         </div>
       )}
 
@@ -290,9 +287,11 @@ export default function SummaryPage({
         <div className="summary-panel summary-empty">
           <h2>Tambahkan rumah untuk mulai menghitung iuran.</h2>
           <p>Ringkasan akan menampilkan progres lunas, tagihan berjalan, dan tunggakan setelah ada data kavling.</p>
-          <button className="summary-secondary-action" type="button" onClick={onOpenHouseholds}>
-            Buka Rumah
-          </button>
+          {canOpenOperationalPages && (
+            <button className="summary-secondary-action" type="button" onClick={onOpenHouseholds}>
+              Buka Rumah
+            </button>
+          )}
         </div>
       )}
 
@@ -304,13 +303,13 @@ export default function SummaryPage({
             <ArrearsKpi result={result} />
           </section>
 
-          <TopArrearsPanel result={result} onOpenArrears={onOpenArrears} />
+          <TopArrearsPanel result={result} onOpenArrears={canOpenOperationalPages ? onOpenArrears : undefined} />
 
           {readyCash && (
             <>
               <div className="summary-middle-grid">
-                <CashBalancePanel cash={readyCash} onOpenCash={onOpenCash} onOpenReport={onOpenReport} />
-                <RecentTransactionsPanel cash={readyCash} onOpenCash={onOpenCash} />
+                <CashBalancePanel cash={readyCash} onOpenCash={canOpenOperationalPages ? onOpenCash : undefined} onOpenReport={onOpenReport} />
+                <RecentTransactionsPanel cash={readyCash} onOpenCash={canOpenOperationalPages ? onOpenCash : undefined} />
               </div>
               <div className="summary-bottom-grid">
                 <AccountsPanel cash={readyCash} />
@@ -402,7 +401,7 @@ function ArrearsKpi({ result }: { result: DuesSummary }) {
   );
 }
 
-function TopArrearsPanel({ result, onOpenArrears }: { result: DuesSummary; onOpenArrears: () => void }) {
+function TopArrearsPanel({ result, onOpenArrears }: { result: DuesSummary; onOpenArrears?: () => void }) {
   const largestArrearsSen = Math.max(0, ...result.top_arrears.map((row) => row.total_amount_sen));
   return (
     <section className="summary-panel summary-top-panel" aria-labelledby="summary-top-title">
@@ -454,15 +453,17 @@ function RecentTransactionsPanel({
   onOpenCash
 }: {
   cash: Extract<CashSummary, { status: 'ready' }>;
-  onOpenCash: (month: string) => void;
+  onOpenCash?: (month: string) => void;
 }) {
   return (
     <section className="summary-panel summary-recent-panel" aria-labelledby="summary-recent-title">
       <header className="summary-panel-header">
         <h2 id="summary-recent-title">Transaksi terakhir</h2>
-        <button className="summary-text-action" type="button" onClick={() => onOpenCash(cash.period.month)}>
-          Lihat buku kas <span aria-hidden="true">›</span>
-        </button>
+        {onOpenCash && (
+          <button className="summary-text-action" type="button" onClick={() => onOpenCash(cash.period.month)}>
+            Lihat buku kas <span aria-hidden="true">›</span>
+          </button>
+        )}
       </header>
       {cash.recentTransactions.length === 0 ? (
         <div className="summary-empty-copy compact">
@@ -562,7 +563,7 @@ function CashBalancePanel({
   onOpenReport
 }: {
   cash: Extract<CashSummary, { status: 'ready' }>;
-  onOpenCash: (month: string) => void;
+  onOpenCash?: (month: string) => void;
   onOpenReport: (month: string) => void;
 }) {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -579,9 +580,11 @@ function CashBalancePanel({
           Arus kas harian <span>· {formatDateShort(cash.period.startDate)}–{formatDateShort(cash.period.endDate)} · diperbarui {new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' }).format(new Date(cash.generatedAt))}</span>
         </h2>
         <div className="summary-cash-actions">
-          <button className="summary-text-action" type="button" onClick={() => onOpenCash(cash.period.month)}>
-            Lihat buku kas <span aria-hidden="true">›</span>
-          </button>
+          {onOpenCash && (
+            <button className="summary-text-action" type="button" onClick={() => onOpenCash(cash.period.month)}>
+              Lihat buku kas <span aria-hidden="true">›</span>
+            </button>
+          )}
           <button className="summary-text-action" type="button" onClick={() => onOpenReport(cash.period.month)}>
             Laporan kas <span aria-hidden="true">›</span>
           </button>

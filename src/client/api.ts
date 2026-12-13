@@ -5,6 +5,16 @@ export type {
 } from '../shared/monthly-report.js';
 
 
+export type UserRole = 'bendahara' | 'rt' | 'viewer';
+
+export type SessionUser = {
+  id: number;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  isActive: boolean;
+};
+
 export type HouseStatus = 'dihuni' | 'kosong' | 'disita';
 
 export type HouseholdStatusChange = {
@@ -188,6 +198,7 @@ export type DuesSummaryTopArrears = {
 
 export type DuesSummary = {
   date: string;
+  book_month: string;
   household_count: number;
   billed_month: string | null;
   due_date: string | null;
@@ -344,6 +355,9 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   const body: unknown = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status === 401) {
+      window.dispatchEvent(new Event('kasrt:unauthorized'));
+    }
     const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
       ? body.error
       : 'Permintaan gagal.';
@@ -364,6 +378,9 @@ export async function uploadCashTransactionReceipt(transactionId: number, receip
   });
   const body: unknown = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status === 401) {
+      window.dispatchEvent(new Event('kasrt:unauthorized'));
+    }
     const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
       ? body.error
       : 'Foto nota tidak dapat diunggah.';

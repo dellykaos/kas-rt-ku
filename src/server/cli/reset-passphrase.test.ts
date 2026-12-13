@@ -120,26 +120,64 @@ describe('performPassphraseReset', () => {
     close();
   });
 
-  it('menolak database tanpa user dengan arahan ke layar setup', async () => {
+  it('menolak database tanpa user target dan tidak membuat user baru', async () => {
     const { db, close } = await makeDatabase({ userCount: 0, sessionCount: 0 });
 
-    await expect(performPassphraseReset(db, newPassphrase, newPassphrase)).rejects.toThrow('layar setup');
+    await expect(performPassphraseReset(db, newPassphrase, newPassphrase)).rejects.toThrow('tidak ditemukan');
 
     expect(db.select().from(users).all()).toHaveLength(0);
     close();
   });
 
-  it('menolak database dengan dua user tanpa mengubah hash atau sesi', async () => {
+  it('mendukung database multi-user, memakai username target, menaikkan auth_version, dan hanya mencabut sesi target', async () => {
     const { db, close, oldHash } = await makeDatabase({ userCount: 2 });
-    const hashesBefore = db.select().from(users).all().map((row) => row.passphraseHash);
+    const target = db.select().from(users).all().find((row) => row.username === 'cadangan-1');
+    expect(target).toBeTruthy();
+    db.insert(sessions).values({
+      tokenHash: 'token-cadangan-fiktif',
+      userId: target!.id,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      createdAt: new Date().toISOString()
+    }).run();
+    expect(sessionCount(db)).toBe(3);
 
-    await expect(performPassphraseReset(db, newPassphrase, newPassphrase)).rejects.toThrow('tepat satu user');
+    await performPassphraseReset(db, newPassphrase, newPassphrase, { username: ' CADANGAN-1 ' });
 
-    expect(db.select().from(users).all().map((row) => row.passphraseHash)).toEqual(hashesBefore);
+    const updated = db.select().from(users).all().find((row) => row.id === target!.id);
+    expect(await argon2.verify(updated!.passphraseHash, newPassphrase)).toBe(true);
+    expect(updated?.authVersion).toBe(2);
+    const remaining = db.select().from(sessions).all();
+    expect(remaining).toHaveLength(2);
+    expect(remaining.every((row) => row.userId !== target!.id)).toBe(true);
     expect(db.select().from(users).all()[0]?.passphraseHash).toBe(oldHash);
-    expect(sessionCount(db)).toBe(2);
     close();
-  });
+  }, 20000);
+
+  it('--recover-bendahara mengaktifkan target existing sebagai Bendahara hanya ketika nol Bendahara aktif', async () => {
+    const { db, close } = await makeDatabase();
+    db.update(users).set({ role: 'viewer', isActive: false }).run();
+    const before = db.select().from(users).get();
+
+    await performPassphraseReset(db, newPassphrase, newPassphrase, { recoverBendahara: true });
+
+    const after = db.select().from(users).get();
+    expect(after).toMatchObject({ role: 'bendahara', isActive: true, authVersion: (before?.authVersion ?? 1) + 1 });
+    expect(await argon2.verify(after!.passphraseHash, newPassphrase)).toBe(true);
+    close();
+  }, 20000);
+
+  it('--recover-bendahara ditolak bila masih ada Bendahara aktif dan reset biasa tidak mengubah role/status', async () => {
+    const { db, close } = await makeDatabase();
+    await expect(performPassphraseReset(db, newPassphrase, newPassphrase, { recoverBendahara: true }))
+      .rejects.toThrow('hanya boleh dipakai ketika tidak ada Bendahara aktif');
+
+    db.update(users).set({ role: 'viewer', isActive: false }).run();
+    const before = db.select().from(users).get();
+    await performPassphraseReset(db, newPassphrase, newPassphrase);
+    const after = db.select().from(users).get();
+    expect(after).toMatchObject({ role: 'viewer', isActive: false, authVersion: (before?.authVersion ?? 1) + 1 });
+    close();
+  }, 20000);
 
   it('pesan error tidak memuat passphrase baru', async () => {
     const { db, close } = await makeDatabase({ demo: true });
