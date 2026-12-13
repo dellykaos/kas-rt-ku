@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import { createApp } from './app.js';
 import { createDatabase } from './db/index.js';
 import { sessions, users } from './db/schema.js';
@@ -90,6 +91,10 @@ describe('login multi-user dan role session', () => {
     expect(unknown.status).toBe(401);
     expect(wrong.status).toBe(401);
     expect(await unknown.json()).toEqual(await wrong.json());
+
+    db.update(users).set({ isActive: false }).where(eq(users.username, 'viewer1')).run();
+    const inactiveSession = await app.request('/api/auth/session', { headers: { cookie } });
+    expect(inactiveSession.status).toBe(401);
     close();
   });
 

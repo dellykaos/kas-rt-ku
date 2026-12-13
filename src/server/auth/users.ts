@@ -105,7 +105,7 @@ export function patchUserAccount(
   patch: { role?: UserRole; isActive?: boolean }
 ): UserWriteOutcome {
   return db.transaction((tx) => {
-    if (!actorIsActiveBendahara(tx, actorId)) return { status: 'last-bendahara' as const };
+    if (!actorIsActiveBendahara(tx, actorId)) return { status: 'unauthorized' as const };
     const target = tx.select().from(users).where(eq(users.id, targetId)).get();
     if (!target) return { status: 'not-found' as const };
     const nextRole = patch.role ?? target.role;

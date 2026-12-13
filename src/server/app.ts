@@ -2047,7 +2047,8 @@ function userForSession(db: AppDatabase, token: string): UserRow | null {
     return null;
   }
   db.delete(sessions).where(lt(sessions.expiresAt, new Date().toISOString())).run();
-  return db.select().from(users).where(eq(users.id, session.userId)).get() ?? null;
+  const user = db.select().from(users).where(eq(users.id, session.userId)).get();
+  return user?.isActive ? user : null;
 }
 
 type SessionMaterial = {
