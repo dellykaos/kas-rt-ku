@@ -43,7 +43,7 @@ describe('autentikasi bendahara', () => {
       headers: { cookie: sessionCookie }
     });
     expect(session.status).toBe(200);
-    expect(await session.json()).toEqual({ username: 'bendahara' });
+    expect(await session.json()).toMatchObject({ user: { username: 'bendahara', displayName: 'Bendahara', role: 'bendahara', isActive: true } });
 
     const settings = await app.request('/api/settings', {
       headers: { cookie: sessionCookie }
@@ -1528,6 +1528,7 @@ describe('summary dues API', () => {
     const empty = await getSummary(app, cookie, '2026-12-04');
     expect(empty).toEqual({
       date: '2026-12-04',
+      book_month: '2026-12',
       household_count: 0,
       billed_month: null,
       due_date: null,

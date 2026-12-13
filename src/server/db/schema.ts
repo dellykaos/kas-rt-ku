@@ -10,8 +10,16 @@ export const users = sqliteTable('users', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   username: text('username').notNull().unique(),
   passphraseHash: text('passphrase_hash').notNull(),
+  displayName: text('display_name').notNull(),
+  role: text('role', { enum: ['bendahara', 'rt', 'viewer'] }).notNull(),
+  isActive: integer('is_active', { mode: 'boolean' }).notNull(),
+  authVersion: integer('auth_version').notNull().default(1),
   createdAt: text('created_at').notNull()
-});
+}, (table) => [
+  check('users_role_check', sql`${table.role} IN ('bendahara', 'rt', 'viewer')`),
+  check('users_is_active_check', sql`${table.isActive} IN (0, 1)`),
+  uniqueIndex('users_username_lower_unique').on(sql`lower(${table.username})`)
+]);
 
 export const accounts = sqliteTable('accounts', {
   id: text('id').primaryKey(),

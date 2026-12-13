@@ -160,11 +160,8 @@ describe('migrasi kas dari database M2', () => {
         { id: 'bca', name: 'Rekening BCA', openingBalanceSen: 0, createdAt: now },
         { id: 'cash', name: 'Cash', openingBalanceSen: 0, createdAt: now }
       ]).run();
-      const user = oldDb.insert(users).values({
-        username: 'bendahara',
-        passphraseHash: 'hash-fiktif',
-        createdAt: now
-      }).returning().get();
+      sqlite.prepare('INSERT INTO users (username, passphrase_hash, created_at) VALUES (?, ?, ?)').run('bendahara', 'hash-fiktif', now);
+      const user = { id: Number(sqlite.prepare('SELECT id FROM users WHERE username = ?').get('bendahara')?.id ?? 0) };
       const household = oldDb.insert(households).values({
         houseNumber: 6,
         houseLetter: 'A',

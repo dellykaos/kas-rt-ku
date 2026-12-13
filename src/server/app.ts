@@ -13,6 +13,7 @@ import { normalizeSenderName } from '../shared/bca.js';
 import { reminderMessage, waUrl } from '../shared/wa-reminder.js';
 import { validateCashTransactionInput } from '../shared/cash-transaction.js';
 import { monthlyReportToCsv } from '../shared/monthly-report-view.js';
+import { projectMonthlyReportForViewer } from '../shared/monthly-report-projection.js';
 import { getCashSummary } from './cash-summary.js';
 import {
   CashServiceError,
@@ -34,11 +35,15 @@ import {
 } from './cash-book.js';
 import { buildMonthlyReportFromDb } from './monthly-report-service.js';
 import { validatePassphrase } from './auth/passphrase-policy.js';
+import { accessAllowsRole, policyFor } from './auth/access-policy.js';
+import { canonicalUsername, createUserAccount, findUserByUsername, patchUserAccount, resetUserPassphrase, serializeUser} from './auth/users.js';
 
 const sessionCookieName = 'kasrt_session';
 const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
 const loginWindowMs = 60_000;
-const loginMaxAttempts = 5;
+const loginUsernameMaxAttempts = 5;
+const loginIpMaxAttempts = 30;
+const dummyPassphraseHash = '$argon2id$v=19$m=65536,t=3,p=4$3Xsx/7PnZjcERr14bWTGSQ$FAIm9u2RB/mambseg6UnXrH66QzDXHaYVU9s3/wurYA';
 
 type UserRow = typeof users.$inferSelect;
 
@@ -60,31 +65,46 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
   const now = options.now ?? (() => new Date());
   const api = new Hono<{ Variables: Variables }>();
   const loginAttemptsByIp = new Map<string, number[]>();
-  let loginAttemptsForAccount: number[] = [];
-  const consumeLoginAttempt = (c: Context): boolean => {
-    const key = clientKey(c);
+  const loginAttemptsByUsername = new Map<string, number[]>();
+  const passphraseAttempts = new Map<string, number[]>();
+  const pruneAttempts = (attempts: number[], nowMs: number) => attempts.filter((time) => nowMs - time < loginWindowMs);
+  const attemptsFor = (map: Map<string, number[]>, key: string, nowMs: number) => {
+    const attempts = pruneAttempts(map.get(key) ?? [], nowMs);
+    map.set(key, attempts);
+    return attempts;
+  };
+  const loginAttemptLimited = (usernameKey: string, ipKey: string): boolean => {
     const nowMs = Date.now();
-    const attemptsForIp = (loginAttemptsByIp.get(key) ?? []).filter((time) => nowMs - time < loginWindowMs);
-    loginAttemptsForAccount = loginAttemptsForAccount.filter((time) => nowMs - time < loginWindowMs);
-    if (attemptsForIp.length >= loginMaxAttempts || loginAttemptsForAccount.length >= loginMaxAttempts) {
-      loginAttemptsByIp.set(key, attemptsForIp);
-      return false;
-    }
-    attemptsForIp.push(nowMs);
-    loginAttemptsForAccount.push(nowMs);
-    loginAttemptsByIp.set(key, attemptsForIp);
-    return true;
+    return attemptsFor(loginAttemptsByUsername, usernameKey, nowMs).length >= loginUsernameMaxAttempts
+      || attemptsFor(loginAttemptsByIp, ipKey, nowMs).length >= loginIpMaxAttempts;
+  };
+  const recordLoginFailure = (usernameKey: string, ipKey: string): void => {
+    const nowMs = Date.now();
+    if (loginAttemptsByUsername.size > 1000) loginAttemptsByUsername.clear();
+    if (loginAttemptsByIp.size > 1000) loginAttemptsByIp.clear();
+    attemptsFor(loginAttemptsByUsername, usernameKey, nowMs).push(nowMs);
+    attemptsFor(loginAttemptsByIp, ipKey, nowMs).push(nowMs);
+  };
+  const passphraseAttemptLimited = (key: string): boolean => {
+    return attemptsFor(passphraseAttempts, key, Date.now()).length >= loginUsernameMaxAttempts;
+  };
+  const recordPassphraseFailure = (key: string): void => {
+    const nowMs = Date.now();
+    if (passphraseAttempts.size > 1000) passphraseAttempts.clear();
+    attemptsFor(passphraseAttempts, key, nowMs).push(nowMs);
+  };
+  const clearPassphraseFailures = (key: string): void => {
+    passphraseAttempts.delete(key);
   };
 
   api.use('*', async (c, next) => {
-    if (isChangePassphrasePath(c.req.path)) {
-      c.header('Cache-Control', 'no-store');
-    }
+    c.header('Cache-Control', 'no-store');
     await next();
   });
 
   api.use('*', async (c, next) => {
-    if (isPublicAuthPath(c.req.path)) {
+    const policy = policyFor(c.req.method, c.req.path);
+    if (policy?.access === 'public') {
       await next();
       return;
     }
@@ -93,6 +113,10 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
     const user = token ? userForSession(db, token) : null;
     if (!user) {
       return c.json({ error: 'Sesi tidak valid. Silakan masuk kembali.' }, 401);
+    }
+    const access = policy?.access ?? 'bendahara';
+    if (!accessAllowsRole(access, user.role)) {
+      return c.json({ error: 'Akses tidak diizinkan untuk role ini.' }, 403);
     }
     c.set('user', user);
     await next();
@@ -115,38 +139,68 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
 
     const passphraseHash = await argon2.hash(passphrase, { type: argon2.argon2id });
     const now = new Date().toISOString();
-    const user = db.insert(users).values({
-      username: 'bendahara',
-      passphraseHash,
-      createdAt: now
-    }).returning().get();
-    createSession(c, db, user.id);
+    let userId: number | null = null;
+    const created = db.transaction((tx) => {
+      if (countUsers(tx) > 0) {
+        return false;
+      }
+      const user = tx.insert(users).values({
+        username: 'bendahara',
+        displayName: 'Bendahara',
+        role: 'bendahara',
+        isActive: true,
+        authVersion: 1,
+        passphraseHash,
+        createdAt: now
+      }).returning().get();
+      userId = user.id;
+      return true;
+    }, { behavior: 'immediate' });
+    if (!created || userId === null) {
+      return c.json({ error: 'Passphrase sudah pernah dibuat.' }, 409);
+    }
+    createSession(c, db, userId);
     return c.json({ ok: true });
   });
 
   api.post('/auth/login', async (c) => {
-    if (!consumeLoginAttempt(c)) {
+    const body = await parseJson(c.req.raw);
+    const username = canonicalUsername(typeof body.username === 'string' ? body.username : 'bendahara');
+    const passphrase = typeof body.passphrase === 'string' ? body.passphrase : '';
+    const usernameKey = `u:${username}`;
+    const ipKey = clientKey(c);
+    if (loginAttemptLimited(usernameKey, ipKey)) {
       return c.json({ error: 'Terlalu banyak percobaan masuk. Coba lagi satu menit kemudian.' }, 429);
     }
 
-    const body = await parseJson(c.req.raw);
-    const passphrase = typeof body.passphrase === 'string' ? body.passphrase : '';
-    const user = db.select().from(users).where(eq(users.username, 'bendahara')).get();
-    if (!user || !(await argon2.verify(user.passphraseHash, passphrase))) {
-      return c.json({ error: 'Passphrase salah.' }, 401);
+    const user = username ? findUserByUsername(db, username) : null;
+    const hashToVerify = user?.passphraseHash ?? dummyPassphraseHash;
+    let passphraseMatches = false;
+    try {
+      passphraseMatches = await argon2.verify(hashToVerify, passphrase);
+    } catch {
+      passphraseMatches = false;
+    }
+    if (!user || !user.isActive || !passphraseMatches) {
+      recordLoginFailure(usernameKey, ipKey);
+      return c.json({ error: 'Username atau passphrase salah.' }, 401);
     }
 
     const session = createSessionMaterial(user.id);
     const sessionAccepted = db.transaction((tx) => {
       const currentUser = tx.select().from(users).where(eq(users.id, user.id)).get();
-      if (!currentUser || currentUser.passphraseHash !== user.passphraseHash) {
+      if (!currentUser
+        || !currentUser.isActive
+        || currentUser.passphraseHash !== user.passphraseHash
+        || currentUser.authVersion !== user.authVersion) {
         return false;
       }
       tx.insert(sessions).values(session).run();
       return true;
     }, { behavior: 'immediate' });
     if (!sessionAccepted) {
-      return c.json({ error: 'Passphrase salah.' }, 401);
+      recordLoginFailure(usernameKey, ipKey);
+      return c.json({ error: 'Username atau passphrase salah.' }, 401);
     }
     setSessionCookie(c, session.token);
     return c.json({ ok: true });
@@ -163,8 +217,10 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
     if (isDemoMode(db)) {
       return c.json({ error: 'Ganti passphrase tidak tersedia di mode demo.' }, 403);
     }
-    if (!consumeLoginAttempt(c)) {
-      return c.json({ error: 'Terlalu banyak percobaan masuk. Coba lagi satu menit kemudian.' }, 429);
+    const user = c.get('user');
+    const passphraseThrottleKey = `${user.id}|${clientKey(c)}`;
+    if (passphraseAttemptLimited(passphraseThrottleKey)) {
+      return c.json({ error: 'Terlalu banyak percobaan ganti passphrase. Coba lagi satu menit kemudian.' }, 429);
     }
 
     const body = await parseJson(c.req.raw);
@@ -177,7 +233,6 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       return c.json({ error: newPassphraseError, field: 'new' }, 400);
     }
 
-    const user = c.get('user');
     let currentMatches = false;
     try {
       currentMatches = await argon2.verify(user.passphraseHash, currentPassphrase);
@@ -185,6 +240,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       return c.json({ error: 'Passphrase tidak dapat diganti. Coba lagi.' }, 500);
     }
     if (!currentMatches) {
+      recordPassphraseFailure(passphraseThrottleKey);
       return c.json({ error: 'Passphrase saat ini salah.', field: 'current' }, 400);
     }
     if (newPassphrase === currentPassphrase) {
@@ -211,12 +267,15 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
           return 'session' as const;
         }
         const currentUser = tx.select().from(users).where(eq(users.id, user.id)).get();
-        if (!currentUser || currentUser.passphraseHash !== user.passphraseHash) {
+        if (!currentUser
+          || !currentUser.isActive
+          || currentUser.passphraseHash !== user.passphraseHash
+          || currentUser.authVersion !== user.authVersion) {
           return 'conflict' as const;
         }
         const updated = tx.update(users)
-          .set({ passphraseHash: newPassphraseHash })
-          .where(and(eq(users.id, user.id), eq(users.passphraseHash, user.passphraseHash)))
+          .set({ passphraseHash: newPassphraseHash, authVersion: user.authVersion + 1 })
+          .where(and(eq(users.id, user.id), eq(users.passphraseHash, user.passphraseHash), eq(users.authVersion, user.authVersion)))
           .run();
         if (updated.changes !== 1) {
           return 'conflict' as const;
@@ -235,6 +294,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
     if (rotation === 'conflict') {
       return c.json({ error: 'Passphrase sedang diubah di perangkat lain. Muat ulang lalu coba lagi.' }, 409);
     }
+    clearPassphraseFailures(passphraseThrottleKey);
     setSessionCookie(c, session.token);
     return c.json({ ok: true });
   });
@@ -249,8 +309,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
   });
 
   api.get('/auth/session', (c) => {
-    const user = c.get('user');
-    return c.json({ username: user.username });
+    return c.json({ user: serializeUser(c.get('user')) });
   });
 
   api.get('/settings', (c) => {
@@ -709,6 +768,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       const hasCycle = householdRows.some((household) => household.billingStartMonth <= cycle.billedMonth);
       return c.json({
         date,
+        book_month: bookMonth(date, domainSettings),
         household_count: householdRows.length,
         billed_month: hasCycle ? cycle.billedMonth : null,
         due_date: hasCycle ? cycle.dueDate : null,
@@ -802,6 +862,9 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
         settings: monthlyReportSettings(db),
         signature: { place: place.value, date: jakartaDateString(now()) }
       });
+      if (report.status === 'ready' && c.get('user').role === 'viewer') {
+        return c.json(projectMonthlyReportForViewer(report));
+      }
       return c.json(report);
     } catch (error) {
       return monthlyReportErrorResponse(c, error);
@@ -827,9 +890,10 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       if (report.status !== 'ready') {
         return c.json({ error: 'MONTHLY_REPORT_NOT_READY' }, 409);
       }
+      const responseReport = c.get('user').role === 'viewer' ? projectMonthlyReportForViewer(report) : report;
       c.header('Content-Type', 'text/csv; charset=utf-8');
       c.header('Content-Disposition', `attachment; filename="laporan-kas-${month}.csv"`);
-      return c.body(monthlyReportToCsv(report));
+      return c.body(monthlyReportToCsv(responseReport));
     } catch (error) {
       return monthlyReportErrorResponse(c, error);
     }
@@ -1277,6 +1341,93 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       rejected_count: result.rejected.length,
       rejected: result.rejected.map((row) => ({ row_number: row.rowNumber, reason: row.reason }))
     });
+  });
+
+
+  api.get('/users', (c) => {
+    const rows = db.select().from(users).orderBy(asc(users.username)).all();
+    return c.json(rows.map(serializeUser));
+  });
+
+  api.post('/users', async (c) => {
+    if (!userMutationRequestAllowed(c)) {
+      return c.json({ error: 'Permintaan tidak diizinkan.' }, 403);
+    }
+    if (!isJsonContentType(c.req.header('content-type'))) {
+      return c.json({ error: 'Format permintaan tidak didukung.' }, 415);
+    }
+    if (isDemoMode(db)) {
+      return c.json({ error: 'Kelola akun tidak tersedia di mode demo.' }, 403);
+    }
+    const body = await parseJson(c.req.raw);
+    const allowed = new Set(['username', 'displayName', 'role', 'passphrase']);
+    if (Object.keys(body).some((key) => !allowed.has(key))) {
+      return c.json({ error: 'Field user tidak dikenal.' }, 400);
+    }
+    if (typeof body.username !== 'string' || typeof body.displayName !== 'string'
+      || typeof body.passphrase !== 'string'
+      || (body.role !== 'bendahara' && body.role !== 'rt' && body.role !== 'viewer')) {
+      return c.json({ error: 'Body harus berisi username, displayName, role, dan passphrase yang valid.' }, 400);
+    }
+    const outcome = await createUserAccount(db, c.get('user').id, {
+      username: body.username,
+      displayName: body.displayName,
+      role: body.role,
+      passphrase: body.passphrase
+    });
+    return userOutcomeResponse(c, outcome, 201);
+  });
+
+  api.patch('/users/:id', async (c) => {
+    if (!userMutationRequestAllowed(c)) {
+      return c.json({ error: 'Permintaan tidak diizinkan.' }, 403);
+    }
+    if (!isJsonContentType(c.req.header('content-type'))) {
+      return c.json({ error: 'Format permintaan tidak didukung.' }, 415);
+    }
+    if (isDemoMode(db)) {
+      return c.json({ error: 'Kelola akun tidak tersedia di mode demo.' }, 403);
+    }
+    const targetId = Number(c.req.param('id'));
+    if (!Number.isInteger(targetId) || targetId <= 0) {
+      return c.json({ error: 'User tidak ditemukan.' }, 404);
+    }
+    const body = await parseJson(c.req.raw);
+    const allowed = new Set(['role', 'isActive']);
+    if (Object.keys(body).some((key) => !allowed.has(key)) || (!('role' in body) && !('isActive' in body))) {
+      return c.json({ error: 'PATCH user hanya boleh mengubah role dan/atau isActive.' }, 400);
+    }
+    if (('role' in body && body.role !== 'bendahara' && body.role !== 'rt' && body.role !== 'viewer')
+      || ('isActive' in body && typeof body.isActive !== 'boolean')) {
+      return c.json({ error: 'Nilai role atau isActive tidak valid.' }, 400);
+    }
+    const outcome = patchUserAccount(db, c.get('user').id, targetId, {
+      role: 'role' in body ? body.role as 'bendahara' | 'rt' | 'viewer' : undefined,
+      isActive: 'isActive' in body ? body.isActive as boolean : undefined
+    });
+    return userOutcomeResponse(c, outcome);
+  });
+
+  api.post('/users/:id/reset-passphrase', async (c) => {
+    if (!userMutationRequestAllowed(c)) {
+      return c.json({ error: 'Permintaan tidak diizinkan.' }, 403);
+    }
+    if (!isJsonContentType(c.req.header('content-type'))) {
+      return c.json({ error: 'Format permintaan tidak didukung.' }, 415);
+    }
+    if (isDemoMode(db)) {
+      return c.json({ error: 'Kelola akun tidak tersedia di mode demo.' }, 403);
+    }
+    const targetId = Number(c.req.param('id'));
+    if (!Number.isInteger(targetId) || targetId <= 0) {
+      return c.json({ error: 'User tidak ditemukan.' }, 404);
+    }
+    const body = await parseJson(c.req.raw);
+    if (Object.keys(body).length !== 1 || typeof body.newPassphrase !== 'string') {
+      return c.json({ error: 'Body harus hanya berisi newPassphrase.' }, 400);
+    }
+    const outcome = await resetUserPassphrase(db, c.get('user').id, targetId, body.newPassphrase);
+    return userOutcomeResponse(c, outcome);
   });
 
   return api;
@@ -1853,12 +2004,28 @@ function householdInputFromBody(body: Record<string, unknown>):
   };
 }
 
-function isPublicAuthPath(path: string): boolean {
-  return path === '/auth/setup' || path === '/auth/login' || path === '/api/auth/setup' || path === '/api/auth/login';
+function userMutationRequestAllowed(c: Context): boolean {
+  return c.req.header('sec-fetch-site')?.toLowerCase() !== 'cross-site'
+    && c.req.header('x-kasrt-request') === 'users';
 }
 
-function isChangePassphrasePath(path: string): boolean {
-  return path === '/auth/change-passphrase' || path === '/api/auth/change-passphrase';
+function userOutcomeResponse(c: Context, outcome: Awaited<ReturnType<typeof createUserAccount>>, successStatus = 200) {
+  if (outcome.status === 'ok') {
+    return c.json(outcome.user ? { user: outcome.user } : { ok: true }, successStatus as 200 | 201);
+  }
+  if (outcome.status === 'unauthorized') {
+    return c.json({ error: 'Sesi tidak valid. Silakan masuk kembali.' }, 401);
+  }
+  if (outcome.status === 'not-found') {
+    return c.json({ error: 'User tidak ditemukan.' }, 404);
+  }
+  if (outcome.status === 'duplicate') {
+    return c.json({ error: 'Username sudah digunakan.' }, 409);
+  }
+  if (outcome.status === 'last-bendahara') {
+    return c.json({ error: 'Minimal satu Bendahara aktif harus tersisa.' }, 409);
+  }
+  return c.json({ error: outcome.error }, 400);
 }
 
 function isJsonContentType(contentType: string | undefined): boolean {

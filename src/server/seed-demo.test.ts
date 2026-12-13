@@ -37,6 +37,10 @@ function insertUserRow(db: TestDatabase): number {
   return db.insert(users).values({
     username: 'bendahara',
     passphraseHash: 'hash-uji',
+    displayName: 'Bendahara',
+    role: 'bendahara',
+    isActive: true,
+    authVersion: 1,
     createdAt: new Date().toISOString()
   }).returning({ id: users.id }).get().id;
 }

@@ -176,7 +176,7 @@ describe('ganti passphrase bendahara', () => {
     close();
   }, 20000);
 
-  it('membatasi percobaan keenam dengan 429 dan memakai bucket yang sama dengan login', async () => {
+  it('membatasi percobaan keenam dengan 429 di bucket ganti passphrase yang terpisah dari login', async () => {
     const { app, close } = makeApp();
     const cookie = await setupUser(app);
 
@@ -190,11 +190,11 @@ describe('ganti passphrase bendahara', () => {
 
     const sixthEvenWhenCorrect = await changePassphrase(app, cookie);
     expect(sixthEvenWhenCorrect.status).toBe(429);
-    expect(await sixthEvenWhenCorrect.json()).toEqual({ error: 'Terlalu banyak percobaan masuk. Coba lagi satu menit kemudian.' });
+    expect(await sixthEvenWhenCorrect.json()).toEqual({ error: 'Terlalu banyak percobaan ganti passphrase. Coba lagi satu menit kemudian.' });
     expect(sixthEvenWhenCorrect.headers.get('cache-control')).toBe('no-store');
 
-    const loginAlsoLimited = await login(app, oldPassphrase);
-    expect(loginAlsoLimited.status).toBe(429);
+    const loginNotLimitedByPassphraseBucket = await login(app, oldPassphrase);
+    expect(loginNotLimitedByPassphraseBucket.status).toBe(200);
 
     vi.useFakeTimers();
     vi.setSystemTime(Date.now() + 61_000);
@@ -204,7 +204,7 @@ describe('ganti passphrase bendahara', () => {
     close();
   }, 20000);
 
-  it('memakai kuota bersama dua arah: tiga login plus dua ganti membuat request keenam 429', async () => {
+  it('bucket login tidak mempengaruhi bucket ganti passphrase', async () => {
     const { app, close } = makeApp();
     const cookie = await setupUser(app);
 
@@ -220,8 +220,8 @@ describe('ganti passphrase bendahara', () => {
       expect(response.status).toBe(400);
     }
 
-    const sixth = await changePassphrase(app, cookie);
-    expect(sixth.status).toBe(429);
+    const stillAllowed = await changePassphrase(app, cookie);
+    expect(stillAllowed.status).toBe(200);
 
     close();
   }, 20000);
@@ -458,7 +458,7 @@ describe('ganti passphrase bendahara', () => {
       releaseLogin();
       const oldLogin = await oldLoginInFlight;
       expect(oldLogin.status).toBe(401);
-      expect(await oldLogin.json()).toEqual({ error: 'Passphrase salah.' });
+      expect(await oldLogin.json()).toEqual({ error: 'Username atau passphrase salah.' });
       expect(oldLogin.headers.get('set-cookie')).toBeNull();
       expect(db.select().from(sessions).all()).toHaveLength(1);
     } finally {

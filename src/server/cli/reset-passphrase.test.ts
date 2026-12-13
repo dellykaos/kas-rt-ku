@@ -18,6 +18,10 @@ async function makeDatabase(options: { demo?: boolean; userCount?: number; sessi
     const user = database.db.insert(users).values({
       username: index === 0 ? 'bendahara' : `cadangan-${index}`,
       passphraseHash: index === 0 ? oldHash : await argon2.hash(`cadangan-${index}`, { type: argon2.argon2id }),
+      displayName: index === 0 ? 'Bendahara' : `Cadangan ${index}`,
+      role: index === 0 ? 'bendahara' : 'viewer',
+      isActive: true,
+      authVersion: 1,
       createdAt: now
     }).returning().get();
     if (index === 0) {
