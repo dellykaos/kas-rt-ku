@@ -513,11 +513,6 @@ fieldset > .field-help {
     grid-row: 2;
   }
 
-  .app-shell.has-demo-banner .bottom-nav,
-  .app-shell.has-demo-banner .page-canvas {
-    grid-row: 3;
-  }
-
   .bottom-nav {
     position: sticky;
     top: 70px;
@@ -545,12 +540,6 @@ fieldset > .field-help {
 
   .bottom-nav button.active {
     box-shadow: inset 3px 0 0 var(--gold);
-  }
-
-  .page-canvas {
-    grid-column: 2;
-    grid-row: 2;
-    padding: 34px 30px 54px;
   }
 }
 
