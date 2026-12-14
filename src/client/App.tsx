@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { api, ApiError, type SessionUser, type Settings, type UserRole } from './api';
+import { api, ApiError, deleteReportLogo, fetchReportLogo, uploadReportLogo, type SessionUser, type Settings, type UserRole } from './api';
 import { settingsPayloadFromForm, settingsToForm } from './settings-form';
 import { formatRupiah } from '../shared/domain.js';
 import HouseholdsPage from './HouseholdsPage';
@@ -414,6 +414,34 @@ function SettingsPage({ role, demoMode, onSessionExpired: _onSessionExpired }: {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const [logoPreviews, setLogoPreviews] = useState<Record<'left' | 'right', string | null>>({ left: null, right: null });
+  const [logoFiles, setLogoFiles] = useState<Record<'left' | 'right', File | null>>({ left: null, right: null });
+  const [logoRemoved, setLogoRemoved] = useState<Record<'left' | 'right', boolean>>({ left: false, right: false });
+  const [logoErrors, setLogoErrors] = useState<Record<'left' | 'right', string>>({ left: '', right: '' });
+
+  useEffect(() => {
+    let cancelled = false;
+    const objectUrls: string[] = [];
+    void Promise.all((['left', 'right'] as const).map(async (side) => {
+      try {
+        const url = await fetchReportLogo(side);
+        if (url) {
+          objectUrls.push(url);
+        }
+        if (!cancelled) {
+          setLogoPreviews((current) => ({ ...current, [side]: url }));
+        }
+      } catch {
+        if (!cancelled) {
+          setLogoErrors((current) => ({ ...current, [side]: 'Logo tidak dapat dimuat.' }));
+        }
+      }
+    }));
+    return () => {
+      cancelled = true;
+      objectUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
 
   useEffect(() => {
     api<Settings>('/api/settings')
@@ -442,7 +470,26 @@ function SettingsPage({ role, demoMode, onSessionExpired: _onSessionExpired }: {
       });
       setSettings(saved);
       setForm(settingsToForm(saved));
-      setMessage('Pengaturan tersimpan.');
+      const failedLogos: string[] = [];
+      for (const side of ['left', 'right'] as const) {
+        try {
+          if (logoFiles[side]) {
+            await uploadReportLogo(side, logoFiles[side]!);
+          } else if (logoRemoved[side]) {
+            await deleteReportLogo(side);
+          }
+        } catch (caught) {
+          failedLogos.push(caught instanceof ApiError ? caught.message : `Logo ${side === 'left' ? 'kiri' : 'kanan'} gagal disimpan.`);
+        }
+      }
+      setLogoFiles({ left: null, right: null });
+      setLogoRemoved({ left: false, right: false });
+      setLogoErrors({ left: '', right: '' });
+      if (failedLogos.length > 0) {
+        setError(`Pengaturan tersimpan, tetapi ${failedLogos.join(' ')}`);
+      } else {
+        setMessage('Pengaturan tersimpan.');
+      }
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Pengaturan gagal disimpan.');
     } finally {
@@ -452,6 +499,48 @@ function SettingsPage({ role, demoMode, onSessionExpired: _onSessionExpired }: {
 
   function update(key: string, value: string) {
     setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  function validateLogo(file: File): string {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      return 'Format file tidak didukung. Pakai PNG, JPG, atau WebP.';
+    }
+    if (file.size > 1024 * 1024) {
+      const megaBytes = (file.size / (1024 * 1024)).toLocaleString('id-ID', { maximumFractionDigits: 1 });
+      return `File ${megaBytes} MB terlalu besar. Pilih gambar maksimal 1 MB.`;
+    }
+    return '';
+  }
+
+  function chooseLogo(side: 'left' | 'right', file: File | null) {
+    if (!file) {
+      return;
+    }
+    const validationError = validateLogo(file);
+    if (validationError) {
+      setLogoErrors((current) => ({ ...current, [side]: validationError }));
+      return;
+    }
+    const previewUrl = URL.createObjectURL(file);
+    setLogoFiles((current) => ({ ...current, [side]: file }));
+    setLogoRemoved((current) => ({ ...current, [side]: false }));
+    setLogoPreviews((current) => {
+      if (current[side]?.startsWith('blob:')) {
+        URL.revokeObjectURL(current[side]!);
+      }
+      return { ...current, [side]: previewUrl };
+    });
+    setLogoErrors((current) => ({ ...current, [side]: '' }));
+  }
+
+  function removeLogo(side: 'left' | 'right') {
+    if (logoPreviews[side]?.startsWith('blob:')) {
+      URL.revokeObjectURL(logoPreviews[side]!);
+    }
+    setLogoFiles((current) => ({ ...current, [side]: null }));
+    setLogoRemoved((current) => ({ ...current, [side]: true }));
+    setLogoPreviews((current) => ({ ...current, [side]: null }));
+    setLogoErrors((current) => ({ ...current, [side]: '' }));
   }
 
   if (!settings) {
@@ -475,6 +564,8 @@ function SettingsPage({ role, demoMode, onSessionExpired: _onSessionExpired }: {
             <div><dt>Rekening BCA</dt><dd>{settings.bca_account_no || 'Belum diisi'} a.n. {settings.bca_account_name || '-'}</dd></div>
             <div><dt>Bendahara</dt><dd>{settings.treasurer_name || '-'}</dd></div>
             <div><dt>Wakil bendahara</dt><dd>{settings.deputy_name || '-'}</dd></div>
+            <div><dt>Ketua RT</dt><dd>{settings.ketua_rt_name || '-'}</dd></div>
+            <div><dt>Kop laporan</dt><dd>{settings.report_kop_line_1 ? [settings.report_kop_line_1, settings.report_kop_line_2, settings.report_kop_line_3, settings.report_kop_line_4].filter(Boolean).join(' · ') : 'Belum diisi'}</dd></div>
           </dl>
         </div>
       </section>
@@ -526,7 +617,9 @@ function SettingsPage({ role, demoMode, onSessionExpired: _onSessionExpired }: {
           <div className="field-grid two">
             <TextField label="Nama bendahara" id="treasurer_name" value={form.treasurer_name} onChange={update} />
             <TextField label="Nama wakil bendahara" id="deputy_name" value={form.deputy_name} onChange={update} />
+            <TextField label="Nama ketua RT" id="ketua_rt_name" value={form.ketua_rt_name} onChange={update} maxLength={80} />
           </div>
+          <p className="field-help">Nama ketua RT tampil di blok “Menyetujui, Ketua RT” pada laporan. Kosongkan untuk garis tanda tangan manual.</p>
           <label htmlFor="wa_reminder_template">Template pengingat WA</label>
           <textarea
             id="wa_reminder_template"
@@ -546,6 +639,43 @@ function SettingsPage({ role, demoMode, onSessionExpired: _onSessionExpired }: {
           </p>
         </fieldset>
 
+        <fieldset aria-describedby="kop-help">
+          <legend>Kop laporan</legend>
+          <p className="field-help" id="kop-help">Muncul di bagian atas laporan kas dan PDF. Kop tampil bila baris 1 terisi.</p>
+          <div className="field-grid two">
+            <TextField label="Baris 1" id="report_kop_line_1" value={form.report_kop_line_1} onChange={update} maxLength={60} />
+            <TextField label="Baris 2" id="report_kop_line_2" value={form.report_kop_line_2} onChange={update} maxLength={60} />
+            <TextField label="Baris 3" id="report_kop_line_3" value={form.report_kop_line_3} onChange={update} maxLength={60} />
+            <TextField label="Baris 4" id="report_kop_line_4" value={form.report_kop_line_4} onChange={update} maxLength={60} />
+          </div>
+          <TextField label="Nama di judul laporan" id="report_title_name" value={form.report_title_name} onChange={update} maxLength={60} />
+          <p className="field-help">Menjadi “LAPORAN KAS WARGA {form.report_title_name?.trim() ? form.report_title_name.trim().toUpperCase() : '…'}”. Kosong = “LAPORAN KAS BULANAN”.</p>
+          <div className="logo-settings-grid">
+            {(['left', 'right'] as const).map((side) => (
+              <LogoPicker
+                key={side}
+                side={side}
+                previewUrl={logoPreviews[side]}
+                error={logoErrors[side]}
+                onChoose={(file) => chooseLogo(side, file)}
+                onRemove={() => removeLogo(side)}
+              />
+            ))}
+          </div>
+          <div className="kop-preview" aria-live="polite">
+            <p className="preview-label">Pratinjau di laporan</p>
+            {form.report_kop_line_1?.trim() ? (
+              <div className="kop-preview-box">
+                <span className="kop-preview-logo">{logoPreviews.left ? <img src={logoPreviews.left} alt="" /> : null}</span>
+                <span className="kop-preview-lines">
+                  {[form.report_kop_line_1, form.report_kop_line_2, form.report_kop_line_3, form.report_kop_line_4].filter((line) => line?.trim()).map((line) => <strong key={line}>{line}</strong>)}
+                </span>
+                <span className="kop-preview-logo">{logoPreviews.right ? <img src={logoPreviews.right} alt="" /> : null}</span>
+              </div>
+            ) : <p className="field-help">Kop belum diisi. Laporan dicetak tanpa kop, dimulai dari judul.</p>}
+          </div>
+        </fieldset>
+
         {error && <p className="form-error" role="alert">{error}</p>}
         {message && <p className="form-success" role="status">{message}</p>}
         <button className="primary-button" type="submit" disabled={pending}>{pending ? 'Menyimpan…' : 'Simpan pengaturan'}</button>
@@ -557,6 +687,42 @@ function SettingsPage({ role, demoMode, onSessionExpired: _onSessionExpired }: {
   );
 }
 
+
+function LogoPicker({ side, previewUrl, error, onChoose, onRemove }: {
+  side: 'left' | 'right';
+  previewUrl: string | null;
+  error: string;
+  onChoose: (file: File | null) => void;
+  onRemove: () => void;
+}) {
+  const sideLabel = side === 'left' ? 'kiri' : 'kanan';
+  const helpId = `logo-${side}-help`;
+  return (
+    <div className="logo-slot">
+      <div className="logo-thumb">{previewUrl ? <img src={previewUrl} alt={`Logo ${sideLabel}`} /> : 'Belum ada logo'}</div>
+      <div>
+        <strong>Logo {sideLabel}</strong>
+        {error ? <p className="form-error" role="alert">{error}</p> : <p className="field-help" id={helpId}>PNG, JPG, atau WebP, maks. 1 MB. Opsional.</p>}
+        <div className="logo-actions">
+          <label className="quiet-button logo-file-button">
+            {previewUrl ? 'Ganti logo' : 'Pilih logo'}
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              aria-label={`${previewUrl ? 'Ganti' : 'Pilih'} logo ${sideLabel}`}
+              aria-describedby={helpId}
+              onChange={(event) => {
+                onChoose(event.target.files?.[0] ?? null);
+                event.target.value = '';
+              }}
+            />
+          </label>
+          {previewUrl && <button className="quiet-button" type="button" onClick={onRemove}>Hapus</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function UserManagementSettings({ demoMode }: { demoMode: boolean }) {
   const [rows, setRows] = useState<SessionUser[]>([]);
@@ -736,16 +902,17 @@ function NumberField({ label, id, value, onChange, min, max }: {
   );
 }
 
-function TextField({ label, id, value, onChange }: {
+function TextField({ label, id, value, onChange, maxLength }: {
   label: string;
   id: string;
   value: string;
   onChange: (key: string, value: string) => void;
+  maxLength?: number;
 }) {
   return (
     <span className="field">
       <label htmlFor={id}>{label}</label>
-      <input id={id} value={value} onChange={(event) => onChange(id, event.target.value)} />
+      <input id={id} value={value} maxLength={maxLength} onChange={(event) => onChange(id, event.target.value)} />
     </span>
   );
 }

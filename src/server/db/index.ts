@@ -36,6 +36,12 @@ export const defaultSettings: Record<string, string> = {
   bca_account_name: '',
   treasurer_name: '',
   deputy_name: '',
+  ketua_rt_name: '',
+  report_kop_line_1: '',
+  report_kop_line_2: '',
+  report_kop_line_3: '',
+  report_kop_line_4: '',
+  report_title_name: '',
   wa_reminder_template: defaultWaReminderTemplate
 };
 

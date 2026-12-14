@@ -6,6 +6,15 @@ export const settings = sqliteTable('settings', {
   value: text('value').notNull()
 });
 
+export const reportAssets = sqliteTable('report_assets', {
+  slot: text('slot', { enum: ['logo_left', 'logo_right'] }).primaryKey(),
+  image: blob('image', { mode: 'buffer' }).notNull(),
+  mime: text('mime', { enum: ['image/png', 'image/jpeg', 'image/webp'] }).notNull()
+}, (table) => [
+  check('report_assets_slot_check', sql`${table.slot} IN ('logo_left', 'logo_right')`),
+  check('report_assets_mime_check', sql`${table.mime} IN ('image/png', 'image/jpeg', 'image/webp')`)
+]);
+
 export const users = sqliteTable('users', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   username: text('username').notNull().unique(),

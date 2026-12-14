@@ -7,7 +7,7 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { join } from 'node:path';
 import type { AppDatabase } from './db/index.js';
-import { accounts, bankImports, bankTxMatches, households, householdMonthlyHistory, householdStatusChanges, paymentAllocations, payments, senderAliases, sessions, settings, users, waReminders } from './db/schema.js';
+import { accounts, bankImports, bankTxMatches, households, householdMonthlyHistory, householdStatusChanges, paymentAllocations, payments, reportAssets, senderAliases, sessions, settings, users, waReminders } from './db/schema.js';
 import { allocatePayment, arrearsFor, billingCycleForDate, bookMonth, compareHouseholdLabels, isValidDate, isValidMonth, parseHouseholdCsv, statusAt, validateHouseholdInput, type HouseStatus } from '../shared/domain.js';
 import { normalizeSenderName } from '../shared/bca.js';
 import { reminderMessage, waUrl } from '../shared/wa-reminder.js';
@@ -333,6 +333,78 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       db.update(settings).set({ value: String(value) }).where(eq(settings.key, key)).run();
     }
     return c.json(readSettings(db));
+  });
+
+  api.put('/settings/report-logo/:side', async (c) => {
+    const slot = reportLogoSlot(c.req.param('side'));
+    if (!slot) {
+      return c.json({ error: 'Slot logo tidak dikenal.' }, 404);
+    }
+    let multipartBody: Buffer;
+    try {
+      multipartBody = await readLimitedRequestBody(c.req.raw, maxReportLogoRequestBytes);
+    } catch {
+      return c.json({ error: reportLogoSizeError(maxReportLogoBytes + 1) }, 413);
+    }
+
+    try {
+      const contentType = c.req.header('content-type') ?? '';
+      if (!contentType.toLowerCase().startsWith('multipart/form-data;')) {
+        return c.json({ error: 'Logo harus dikirim sebagai multipart/form-data.' }, 400);
+      }
+      const boundedRequest = new Request('https://report-logo.local/upload', {
+        method: 'POST',
+        headers: { 'content-type': contentType },
+        body: new Uint8Array(multipartBody)
+      });
+      const form = await boundedRequest.formData();
+      const entries = [...form.entries()];
+      const file = entries.length === 1 && entries[0][0] === 'logo' ? entries[0][1] : null;
+      if (!isUploadedFile(file)) {
+        return c.json({ error: 'Satu file logo wajib dilampirkan.' }, 400);
+      }
+      if (file.size > maxReportLogoBytes) {
+        return c.json({ error: reportLogoSizeError(file.size) }, 413);
+      }
+      const image = Buffer.from(await file.arrayBuffer());
+      if (image.length > maxReportLogoBytes) {
+        return c.json({ error: reportLogoSizeError(image.length) }, 413);
+      }
+      const mime = validatedLogoMime(image, file.type);
+      if (!mime) {
+        return c.json({ error: 'Format file tidak didukung. Pakai PNG, JPG, atau WebP.' }, 400);
+      }
+      db.insert(reportAssets).values({ slot, image, mime })
+        .onConflictDoUpdate({ target: reportAssets.slot, set: { image, mime } })
+        .run();
+      return c.json({ ok: true, side: c.req.param('side'), mime, bytes: image.length });
+    } catch {
+      return c.json({ error: 'Logo laporan tidak dapat disimpan.' }, 400);
+    }
+  });
+
+  api.delete('/settings/report-logo/:side', (c) => {
+    const slot = reportLogoSlot(c.req.param('side'));
+    if (!slot) {
+      return c.json({ error: 'Slot logo tidak dikenal.' }, 404);
+    }
+    db.delete(reportAssets).where(eq(reportAssets.slot, slot)).run();
+    return c.json({ ok: true });
+  });
+
+  api.get('/settings/report-logo/:side', (c) => {
+    const slot = reportLogoSlot(c.req.param('side'));
+    if (!slot) {
+      return c.json({ error: 'Slot logo tidak dikenal.' }, 404);
+    }
+    const row = db.select().from(reportAssets).where(eq(reportAssets.slot, slot)).get();
+    if (!row) {
+      return c.json({ error: 'Logo laporan tidak ditemukan.' }, 404);
+    }
+    c.header('Content-Type', row.mime);
+    c.header('Cache-Control', 'private, no-store');
+    c.header('X-Content-Type-Options', 'nosniff');
+    return c.body(new Uint8Array(row.image));
   });
 
   api.get('/households', (c) => {
@@ -1435,6 +1507,8 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
 
 const maxReceiptBytes = 2 * 1024 * 1024;
 const maxReceiptRequestBytes = maxReceiptBytes + 64 * 1024;
+const maxReportLogoBytes = 1024 * 1024;
+const maxReportLogoRequestBytes = maxReportLogoBytes + 64 * 1024;
 
 class RequestTooLargeError extends Error {}
 
@@ -1477,6 +1551,32 @@ function isUploadedFile(value: unknown): value is UploadedFile {
     && typeof (value as UploadedFile).arrayBuffer === 'function';
 }
 
+function reportLogoSlot(side: string): 'logo_left' | 'logo_right' | null {
+  if (side === 'left') {
+    return 'logo_left';
+  }
+  if (side === 'right') {
+    return 'logo_right';
+  }
+  return null;
+}
+
+function reportLogoSizeError(bytes: number): string {
+  const megaBytes = (bytes / (1024 * 1024)).toLocaleString('id-ID', { maximumFractionDigits: 1 });
+  return `File ${megaBytes} MB terlalu besar. Pilih gambar maksimal 1 MB.`;
+}
+
+function validatedLogoMime(image: Buffer, declaredType: string): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+  const receiptMime = validatedReceiptMime(image, declaredType);
+  if (receiptMime) {
+    return receiptMime;
+  }
+  const webp = image.length >= 12
+    && image[0] === 0x52 && image[1] === 0x49 && image[2] === 0x46 && image[3] === 0x46
+    && image[8] === 0x57 && image[9] === 0x45 && image[10] === 0x42 && image[11] === 0x50;
+  return webp && declaredType === 'image/webp' ? 'image/webp' : null;
+}
+
 function validatedReceiptMime(image: Buffer, declaredType: string): 'image/jpeg' | 'image/png' | null {
   const jpeg = image.length >= 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
   const png = image.length >= 8
@@ -1499,7 +1599,10 @@ function monthlyReportSettings(db: AppDatabase) {
     dueDay: values.due_day,
     monthlyFeeSen: values.monthly_fee_sen,
     treasurerName: values.treasurer_name,
-    deputyName: values.deputy_name
+    deputyName: values.deputy_name,
+    chairmanName: values.ketua_rt_name,
+    reportKopLines: [values.report_kop_line_1, values.report_kop_line_2, values.report_kop_line_3, values.report_kop_line_4],
+    reportTitleName: values.report_title_name
   };
 }
 
@@ -2140,12 +2243,27 @@ const stringSettingKeys = [
   'bca_account_name',
   'treasurer_name',
   'deputy_name',
+  'ketua_rt_name',
+  'report_kop_line_1',
+  'report_kop_line_2',
+  'report_kop_line_3',
+  'report_kop_line_4',
+  'report_title_name',
   'wa_reminder_template'
 ] as const;
 
 type NumericSettingKey = typeof numericSettingKeys[number];
 type StringSettingKey = typeof stringSettingKeys[number];
 type SettingsValues = Partial<Record<NumericSettingKey, number> & Record<StringSettingKey, string>>;
+
+const stringSettingMaxLength: Partial<Record<StringSettingKey, number>> = {
+  ketua_rt_name: 80,
+  report_kop_line_1: 60,
+  report_kop_line_2: 60,
+  report_kop_line_3: 60,
+  report_kop_line_4: 60,
+  report_title_name: 60
+};
 
 function readSettings(db: AppDatabase): Record<NumericSettingKey, number> & Record<StringSettingKey, string> {
   const rows = db.select().from(settings).all();
@@ -2159,6 +2277,12 @@ function readSettings(db: AppDatabase): Record<NumericSettingKey, number> & Reco
     bca_account_name: values.bca_account_name ?? '',
     treasurer_name: values.treasurer_name ?? '',
     deputy_name: values.deputy_name ?? '',
+    ketua_rt_name: values.ketua_rt_name ?? '',
+    report_kop_line_1: values.report_kop_line_1 ?? '',
+    report_kop_line_2: values.report_kop_line_2 ?? '',
+    report_kop_line_3: values.report_kop_line_3 ?? '',
+    report_kop_line_4: values.report_kop_line_4 ?? '',
+    report_title_name: values.report_title_name ?? '',
     wa_reminder_template: values.wa_reminder_template ?? ''
   };
 }
@@ -2180,6 +2304,10 @@ function validateSettingsPatch(body: Record<string, unknown>):
     if ((stringSettingKeys as readonly string[]).includes(key)) {
       if (typeof value !== 'string') {
         return { ok: false, error: 'Pengaturan teks harus berupa string.' };
+      }
+      const maxLength = stringSettingMaxLength[key as StringSettingKey];
+      if (maxLength !== undefined && value.length > maxLength) {
+        return { ok: false, error: `${key} maksimal ${maxLength} karakter.` };
       }
       values[key as StringSettingKey] = value;
       continue;

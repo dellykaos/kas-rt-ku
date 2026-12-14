@@ -12,7 +12,10 @@ function fixtureReport(): MonthlyReportReady {
       dueDay: 5,
       monthlyFeeSen: 20_000_000,
       treasurerName: 'Bendahara Fiktif',
-      deputyName: 'Wakil Fiktif'
+      deputyName: 'Wakil Fiktif',
+      chairmanName: 'Ketua Fiktif',
+      reportKopLines: [],
+      reportTitleName: ''
     },
     accounts: [
       { id: 'bca', openingBalanceSen: 1_000_000_000 },
@@ -81,6 +84,7 @@ function fixtureReport(): MonthlyReportReady {
       }
     ],
     expenseCategories: [{ id: 1, name: 'Token listrik' }],
+    reportAssets: { logoLeft: false, logoRight: false },
     households: [],
     signature: { place: 'Kota Fiktif', date: '2026-01-24' }
   });

@@ -82,8 +82,10 @@ export function projectMonthlyReportForViewer(report: MonthlyReportReady): Viewe
   return {
     projection: 'viewer',
     status: report.status,
+    branding: report.branding,
     title: report.title,
     month: report.month,
+    monthlyFeeSen: report.monthlyFeeSen,
     period: report.period,
     openingBalances: report.openingBalances,
     bca: projectAccount(report.bca),
@@ -95,6 +97,7 @@ export function projectMonthlyReportForViewer(report: MonthlyReportReady): Viewe
       amountSen: transfer.amountSen,
       label: transfer.entryKind === 'reversal' ? 'Koreksi pindah dana' : 'Pindah dana'
     })),
+    transfersTotalSen: report.transfersTotalSen,
     closingBalances: report.closingBalances,
     signature: {
       place: report.signature.place,
@@ -106,6 +109,7 @@ export function projectMonthlyReportForViewer(report: MonthlyReportReady): Viewe
       accountLabel: expense.accountLabel,
       amountSen: expense.amountSen
     })),
+    expenseDetailsTotalSen: report.expenseDetailsTotalSen,
     householdStatuses: report.householdStatuses.map((household) => ({
       label: household.label,
       status: household.status,
