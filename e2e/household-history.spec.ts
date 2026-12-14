@@ -75,3 +75,120 @@ test('kartu kavling membedakan ketiadaan riwayat dari status belum bayar', async
   await card.getByRole('button', { name: 'Lihat riwayat rekap' }).click();
   await expect(card.getByText('Belum ada riwayat rekap untuk kavling ini. Ketiadaan data bukan status belum bayar.')).toBeVisible();
 });
+
+test('form status menjadi disclosure independen, menyimpan draft, dan menutup setelah berhasil', async ({ page, context }) => {
+  await authenticate(page);
+  const household = await createHousehold(context, 93);
+
+  await page.getByRole('button', { name: 'Lainnya', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Rumah', exact: true }).click();
+  const card = page.locator('.household-card', { hasText: 'Kepala Fiktif 93' });
+  await expect(card).toBeVisible();
+
+  const statusToggle = card.getByRole('button', { name: 'Catat perubahan status' });
+  await expect(statusToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(card.locator('.status-form')).toBeHidden();
+  await expect(card.getByRole('button', { name: 'Tambah status' })).toHaveCount(0);
+
+  await statusToggle.click();
+  await expect(statusToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(card.locator('.status-form')).toBeVisible();
+  await card.locator('.status-form select').selectOption('kosong');
+  await card.locator('.status-form input').fill('2027-01');
+
+  await card.getByRole('button', { name: 'Lihat riwayat rekap' }).click();
+  await expect(card.locator('.monthly-history-panel')).toBeVisible();
+  await expect(card.locator('.status-form')).toBeVisible();
+  const disclosureOrder = await card.locator('.monthly-history-panel, .status-form').evaluateAll((nodes) =>
+    nodes.map((node) => node.classList.contains('monthly-history-panel') ? 'rekap' : 'status')
+  );
+  expect(disclosureOrder).toEqual(['rekap', 'status']);
+
+  await statusToggle.click();
+  await expect(card.locator('.status-form')).toBeHidden();
+  await expect(card.locator('.monthly-history-panel')).toBeVisible();
+  await statusToggle.click();
+  await expect(card.locator('.status-form select')).toHaveValue('kosong');
+  await expect(card.locator('.status-form input')).toHaveValue('2027-01');
+
+  const statusResponse = page.waitForResponse((response) =>
+    response.url().endsWith(`/api/households/${household.id}/status-changes`) && response.request().method() === 'POST'
+  );
+  await card.getByRole('button', { name: 'Tambah status' }).click();
+  expect((await statusResponse).status()).toBe(201);
+  await expect(card.locator('.status-form')).toBeHidden();
+  await expect(statusToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(card.locator('.status-history')).toContainText('2027-01: Kosong berpemilik');
+});
+
+test('kegagalan tambah status membiarkan panel dan isian tetap terbuka', async ({ page, context }) => {
+  await authenticate(page);
+  const household = await createHousehold(context, 94);
+  await page.route(`**/api/households/${household.id}/status-changes`, async (route) => {
+    await route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Sudah ada perubahan status pada bulan yang sama.' })
+    });
+  });
+
+  await page.getByRole('button', { name: 'Lainnya', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Rumah', exact: true }).click();
+  const card = page.locator('.household-card', { hasText: 'Kepala Fiktif 94' });
+  await card.getByRole('button', { name: 'Catat perubahan status' }).click();
+  await card.locator('.status-form select').selectOption('disita');
+  await card.locator('.status-form input').fill('2027-02');
+  await card.getByRole('button', { name: 'Tambah status' }).click();
+
+  await expect(page.getByRole('alert')).toHaveText('Sudah ada perubahan status pada bulan yang sama.');
+  await expect(card.locator('.status-form')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Catat perubahan status' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(card.locator('.status-form select')).toHaveValue('disita');
+  await expect(card.locator('.status-form input')).toHaveValue('2027-02');
+});
+
+test('membuka disclosure tidak mengubah tinggi kartu tetangga di grid desktop', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await authenticate(page);
+  await createHousehold(context, 95);
+  await createHousehold(context, 96);
+
+  await page.locator('.side-nav').getByRole('button', { name: 'Rumah', exact: true }).click();
+  const card = page.locator('.household-card', { hasText: 'Kepala Fiktif 95' });
+  await expect(card).toBeVisible();
+  const previous = card.locator('xpath=preceding-sibling::article[1]');
+  const next = card.locator('xpath=following-sibling::article[1]');
+  const targetBox = await card.boundingBox();
+  const previousBox = await previous.boundingBox().catch(() => null);
+  expect(targetBox).not.toBeNull();
+  const neighbor = previousBox && targetBox && Math.abs(previousBox.y - targetBox.y) < 2 ? previous : next;
+  const neighborBox = await neighbor.boundingBox();
+  expect(neighborBox).not.toBeNull();
+  expect(Math.abs((neighborBox?.y ?? 0) - (targetBox?.y ?? 1))).toBeLessThan(2);
+  const heightBefore = neighborBox!.height;
+
+  await card.getByRole('button', { name: 'Catat perubahan status' }).click();
+  await expect(card.locator('.status-form')).toBeVisible();
+  const heightAfter = (await neighbor.boundingBox())!.height;
+  expect(heightAfter).toBe(heightBefore);
+});
+
+test('daftar kavling tidak scroll horizontal di 360 px termasuk saat teks 200 persen', async ({ page, context }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await authenticate(page);
+  await createHousehold(context, 97);
+
+  await page.locator('.bottom-nav').getByRole('button', { name: 'Lainnya', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Rumah', exact: true }).click();
+  const card = page.locator('.household-card', { hasText: 'Kepala Fiktif 97' });
+  await expect(card).toBeVisible();
+
+  const overflowAtNormalText = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflowAtNormalText).toBeLessThanOrEqual(0);
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '32px';
+  });
+  await expect(card.getByRole('button', { name: 'Catat perubahan status' })).toBeVisible();
+  const overflowAtLargeText = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflowAtLargeText).toBeLessThanOrEqual(0);
+});

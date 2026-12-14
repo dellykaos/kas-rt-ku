@@ -276,6 +276,7 @@ async function assertRtReadOnlyPages(page: Page, viewportKind: ViewportKind) {
   await expect(page.getByRole('heading', { name: 'Impor CSV awal', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Ubah', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Hapus', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Catat perubahan status', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Tambah status', exact: true })).toHaveCount(0);
 
   await openNavPage(page, 'Pembayaran', viewportKind);
