@@ -315,7 +315,7 @@ function ReceiptsTable({ caption, section, monthlyFeeSen, hideZero }: {
   monthlyFeeSen: number;
   hideZero: boolean;
 }) {
-  const duesCount = monthlyFeeSen > 0 && section.receipts.duesSen % monthlyFeeSen === 0
+  const duesCount = monthlyFeeSen > 0 && section.receipts.duesSen >= monthlyFeeSen && section.receipts.duesSen % monthlyFeeSen === 0
     ? section.receipts.duesSen / monthlyFeeSen
     : null;
   const duesRows = [
