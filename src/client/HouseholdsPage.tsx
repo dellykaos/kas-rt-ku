@@ -196,11 +196,11 @@ export default function HouseholdsPage({ focusHouseholdId, readOnly = false }: {
 
   return (
     <section className="page-section" aria-labelledby="rumah-title">
-      <div className="page-heading">
+      <header className="page-heading">
         <p className="eyebrow">Rumah</p>
         <h1 id="rumah-title">Data kavling dan status penghunian</h1>
         <p>Nomor rumah memakai angka di bawah 100 dengan huruf opsional A sampai I. Status disita menghentikan tagihan mulai bulan berlakunya.</p>
-      </div>
+      </header>
 
       {!readOnly && (
       <div className="household-layout">

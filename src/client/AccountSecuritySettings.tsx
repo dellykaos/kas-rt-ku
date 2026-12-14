@@ -16,10 +16,13 @@ const emptyPassphraseForm: PassphraseForm = {
   confirm: ''
 };
 
-export default function AccountSecuritySettings({ demoMode, onSessionExpired }: {
+type AccountSecurityProps = {
   demoMode: boolean;
   onSessionExpired: () => void;
-}) {
+  standalone?: boolean;
+};
+
+function AccountSecurityPanel({ demoMode, onSessionExpired, title }: AccountSecurityProps & { title: string }) {
   const [form, setForm] = useState<PassphraseForm>(emptyPassphraseForm);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -108,7 +111,7 @@ export default function AccountSecuritySettings({ demoMode, onSessionExpired }: 
 
   return (
     <section className="panel account-security" id="keamanan-akun" aria-labelledby="account-security-title">
-      <h2 id="account-security-title">Keamanan akun</h2>
+      <h2 id="account-security-title">{title}</h2>
       {demoMode ? (
         <p className="account-security__note">Ganti passphrase tidak tersedia di mode demo.</p>
       ) : (
@@ -171,6 +174,22 @@ export default function AccountSecuritySettings({ demoMode, onSessionExpired }: 
           </form>
         </>
       )}
+    </section>
+  );
+}
+
+export default function AccountSecuritySettings(props: AccountSecurityProps) {
+  const panel = <AccountSecurityPanel {...props} title={props.standalone ? 'Ganti passphrase' : 'Keamanan akun'} />;
+  if (!props.standalone) {
+    return panel;
+  }
+  return (
+    <section className="page-section account-page" aria-labelledby="account-page-title">
+      <header className="page-heading">
+        <p className="eyebrow">Akun saya</p>
+        <h1 id="account-page-title">Keamanan akun</h1>
+      </header>
+      {panel}
     </section>
   );
 }

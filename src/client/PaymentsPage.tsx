@@ -223,11 +223,11 @@ export default function PaymentsPage({ readOnly = false }: { readOnly?: boolean 
 
   return (
     <section className="page-section" aria-labelledby="pembayaran-title">
-      <div className="page-heading">
+      <header className="page-heading">
         <p className="eyebrow">Pembayaran</p>
         <h1 id="pembayaran-title">Tandai lunas manual dengan pratinjau bulan</h1>
         <p>Bulan buku dihitung dari tanggal pembayaran, lalu tunggakan tertua, lalu bulan berikutnya. Entri tidak dihapus; koreksi dibuat sebagai reversal.</p>
-      </div>
+      </header>
 
       <div className="payment-layout">
         {!readOnly && (

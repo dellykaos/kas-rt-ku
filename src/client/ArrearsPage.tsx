@@ -103,11 +103,11 @@ export default function ArrearsPage({ readOnly = false }: { readOnly?: boolean }
 
   return (
     <section className="page-section" aria-labelledby="tunggakan-title">
-      <div className="page-heading">
+      <header className="page-heading">
         <p className="eyebrow">Tunggakan</p>
         <h1 id="tunggakan-title">Siapa yang perlu diingatkan lebih dulu?</h1>
         <p>Daftar diurutkan dari nominal tunggakan aktif terbesar. Tagihan yang sudah dibuka tetapi belum jatuh tempo dipisahkan sebagai tagihan berjalan, dan rumah tanpa tunggakan tampil di bagian tersendiri.</p>
-      </div>
+      </header>
 
       {importNotice && (
         <div className="import-reminder-banner" role="status">

@@ -487,11 +487,11 @@ export default function CashPage({ onOpenSettings, initialMonth, readOnly = fals
 
   return (
     <section className="page-section cash-page" aria-labelledby="cash-title">
-      <div className="page-heading">
+      <header className="page-heading">
         <p className="eyebrow">Kas</p>
         <h1 id="cash-title">Transaksi kas dua akun</h1>
         <p>Catat pengeluaran, pemasukan lain, dan pindah dana. Semua koreksi dibuat sebagai reversal bertanggal hari ini, bukan penghapusan.</p>
-      </div>
+      </header>
 
       {opening?.status === 'unconfigured' ? (
         <div className="empty-panel">
