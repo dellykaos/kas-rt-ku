@@ -127,6 +127,70 @@ pnpm build
 pnpm test:e2e
 ```
 
+## Deploy produksi ke VPS
+
+Deployment produksi memakai VPS `43.173.35.230`, Docker network `webnet`, dan Caddy yang sudah berjalan. Aplikasi tidak mempublikasikan port ke host publik; satu-satunya jalur masuk adalah `https://kasrtku.nijmans.com` lewat Caddy. File `.env` produksi berada di VPS pada `/root/kasrt/kasrt.env`, di luar repo, dengan mode privat. Jangan menaruh secret, database, atau backup di repo.
+
+Prasyarat:
+
+- DNS `kasrtku.nijmans.com` sudah berupa A record ke `43.173.35.230`.
+- SSH key lokal sudah bisa login ke `root@43.173.35.230` tanpa intervensi password.
+- Docker lokal sanggup cross-build `linux/amd64`.
+- SHA aplikasi yang di-deploy sudah melewati review/QA yang disyaratkan issue. `deploy.sh` default mengunci `31a8ad512ad049a1939c0571c315169771158648`; ganti `APP_REF` hanya untuk SHA yang memang sudah disetujui.
+- Migrasi database nyata dan go-live publik masing-masing sudah memiliki konfirmasi eksplisit di issue. Konfirmasi shell di bawah bukan pengganti persetujuan itu.
+
+Urutan deploy awal:
+
+```sh
+# 1. Build image linux/amd64 dari git archive SHA terkunci dan kirim ke VPS.
+#    Tidak menjalankan/mengganti container.
+./deploy.sh upload
+
+# 2. Migrasikan database produksi Mac ke volume VPS. Perintah ini menghentikan
+#    container lokal dan sengaja membiarkannya berhenti setelah sukses supaya
+#    tidak ada dua penulis. Backup timestamped dibuat di luar repo.
+CONFIRM_PRODUCTION_MIGRATION=PINDAHKAN ./scripts/migrate-production-db.sh
+
+# 3. Jalankan container aplikasi di webnet tanpa publish port publik.
+#    Script menolak start bila /data/kas-rt.db belum ada.
+./deploy.sh start
+
+# 4. Setelah DNS benar dan go-live dikonfirmasi, tambahkan/reload site Caddy.
+CONFIRM_CADDY_GO_LIVE=KASRTKU ./scripts/configure-caddy-vps.sh
+```
+
+`./deploy.sh all` menjalankan upload dan start sekaligus untuk deploy aplikasi berikutnya ketika volume sudah berisi database produksi. Perintah ini tetap tidak mengubah Caddy atau database.
+
+`TRUST_PROXY_IPS` diisi otomatis dengan IP container Caddy yang ditemukan saat `deploy.sh start`, bukan wildcard atau subnet. Karena Docker dapat memberi IP berbeda bila container Caddy dibuat ulang, jalankan ulang `./deploy.sh start` setelah operasi semacam itu supaya env produksi kembali cocok.
+
+Verifikasi pasca-deploy minimal:
+
+```sh
+curl -fsS -o /dev/null -w '%{http_code}\n' https://kasrtku.nijmans.com
+curl -fsSI https://kasrtku.nijmans.com | grep -i '^cache-control:'
+ssh root@43.173.35.230 "docker ps --filter name=kas-rt-ku && ss -tlnp | grep -E ':(80|443|22)\b'"
+curl -fsS -o /dev/null -w '%{http_code}\n' https://nijmans.com
+curl -fsS -o /dev/null -w '%{http_code}\n' https://fx-dakol.nijmans.com
+```
+
+Hasil yang diharapkan: host baru merespons 200 dengan TLS valid, endpoint sensitif memakai `Cache-Control: private, no-store` atau `no-store`, container aplikasi tidak memetakan port host, hanya port 80/443/22 yang listen publik, dan dua site lama tetap 200. Login produksi diverifikasi memakai kredensial lewat kanal aman; passphrase tidak ditulis ke issue, log, atau repo.
+
+Migrasi database membuat dua artefak rollback penting:
+
+- arsip lokal `$HOME/kasrt-backups/kasrt-production-migration-<timestamp>.tar.gz` yang sudah diverifikasi restore, `PRAGMA integrity_check`, hash SHA-256, dan hitung seluruh tabel;
+- salinan arsip yang sama di VPS pada `/root/kasrt-migration/`.
+
+Rollback aplikasi untuk deploy berikutnya memakai tag image sebelumnya yang disimpan sebagai `kas-rt-ku:rollback` oleh `deploy.sh`. Dari mesin operator:
+
+```sh
+ssh root@43.173.35.230 "\
+  docker rm -f kas-rt-ku && \
+  docker run -d --name kas-rt-ku --network webnet --restart unless-stopped \
+    --env-file /root/kasrt/kasrt.env -v kasrt-data:/data kas-rt-ku:rollback"
+```
+
+Perintah itu tidak menghapus volume. Rollback database berbeda risikonya: jangan menimpa `kasrt-data` begitu ada transaksi baru di VPS. Restore arsip ke volume terpisah dulu, verifikasi dengan `scripts/sqlite-consistency.mjs`, lalu putuskan cutover data secara eksplisit. Bila kegagalan terjadi sebelum go-live dan belum ada penulis baru, arsip migrasi dapat dipulihkan ke volume target sesudah isi volume itu dibahas dan disetujui untuk diganti.
+
 ## Backup dan restore
 
 Membuat backup:
