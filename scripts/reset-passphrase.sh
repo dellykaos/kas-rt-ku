@@ -62,69 +62,7 @@ script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd)
 project_dir=$(dirname "$script_dir")
 compose_file="$project_dir/docker-compose.yml"
 
-normalize_absolute_path() {
-  input=$1
-  normalized=
-  old_ifs=$IFS
-  IFS='/'
-  set -f
-  for component in $input; do
-    case $component in
-      ''|.)
-        ;;
-      ..)
-        if [ -n "$normalized" ] && [ "$normalized" != '/' ]; then
-          normalized=${normalized%/*}
-          [ -n "$normalized" ] || normalized=/
-        fi
-        ;;
-      *)
-        if [ -z "$normalized" ] || [ "$normalized" = '/' ]; then
-          normalized="/$component"
-        else
-          normalized="$normalized/$component"
-        fi
-        ;;
-    esac
-  done
-  IFS=$old_ifs
-  set +f
-  [ -n "$normalized" ] || normalized=/
-  printf '%s\n' "$normalized"
-}
-
-resolve_physical_path() {
-  input=$1
-  case $input in
-    /*) absolute=$input ;;
-    *) absolute=$PWD/$input ;;
-  esac
-  absolute=$(normalize_absolute_path "$absolute")
-  probe=$absolute
-  remainder=
-  while [ ! -d "$probe" ]; do
-    if [ "$probe" = '/' ]; then
-      return 1
-    fi
-    leaf=${probe##*/}
-    probe=${probe%/*}
-    [ -n "$probe" ] || probe=/
-    if [ -n "$remainder" ]; then
-      remainder="$leaf/$remainder"
-    else
-      remainder=$leaf
-    fi
-  done
-  if ! resolved_probe=$(CDPATH= cd -P "$probe" 2>/dev/null && pwd -P); then
-    return 1
-  fi
-  if [ -n "$remainder" ]; then
-    combined="$resolved_probe/$remainder"
-  else
-    combined=$resolved_probe
-  fi
-  normalize_absolute_path "$combined"
-}
+. "$script_dir/backup-common.sh"
 
 if ! repo_dir_physical=$(CDPATH= cd -P "$project_dir" 2>/dev/null && pwd -P); then
   echo 'Lokasi repo tidak dapat dipastikan.' >&2
@@ -134,12 +72,10 @@ if ! backup_dir_physical=$(resolve_physical_path "$BACKUP_DIR"); then
   echo 'Lokasi direktori backup tidak dapat dipastikan.' >&2
   exit 2
 fi
-case $backup_dir_physical in
-  "$repo_dir_physical"|"$repo_dir_physical"/*)
-    echo 'Direktori backup harus berada di luar repo.' >&2
-    exit 2
-    ;;
-esac
+if ! assert_backup_outside_repo "$backup_dir_physical" "$repo_dir_physical"; then
+  echo 'Direktori backup harus berada di luar repo.' >&2
+  exit 2
+fi
 BACKUP_DIR=$backup_dir_physical
 
 printf 'Reset passphrase user %s pada volume %s.\n' "$username" "$VOLUME_NAME"

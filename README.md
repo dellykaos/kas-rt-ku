@@ -135,25 +135,31 @@ Membuat backup:
 ./scripts/backup.sh
 ```
 
-Script membuat arsip `kasrt-backup-<tanggal>.tar.gz` di direktori kerja. Untuk volume aplikasi utama, script membekukan service `app` sejenak selama arsip dibuat supaya file SQLite dan WAL tersalin dalam keadaan konsisten, lalu service otomatis dilanjutkan. Untuk memakai volume atau direktori lain:
+Secara default script membuat arsip `kasrt-backup-<tanggal>.tar.gz` di `$HOME/kasrt-backups`, di mana pun perintah dijalankan. Bila direktori itu belum ada, script membuatnya dengan mode `700`; arsip baru dibuat dengan mode `600`. Untuk volume aplikasi utama, script membekukan service `app` sejenak selama arsip dibuat supaya file SQLite dan WAL tersalin dalam keadaan konsisten, lalu service otomatis dilanjutkan. Volume target harus sudah ada; script menolak nama volume yang tidak ada daripada membuat volume kosong baru.
+
+Lokasi output backup harus berada di luar repo setelah path relatif, `..`, dan symlink di-resolve. Lokasi di dalam repo ditolak sebelum direktori dibuat atau service disentuh. Bila memakai direktori lain yang tetap di luar repo:
 
 ```sh
 VOLUME_NAME=kasrt-data BACKUP_DIR=/path/backup ./scripts/backup.sh
 ```
 
+Direktori backup yang sudah ada tidak di-chmod oleh script. Bila mode direktori itu terbuka untuk group/other, script tetap berjalan tetapi mencetak peringatan; periksa dan rapikan permission direktori itu secara manual.
+
 Restore:
 
 ```sh
-./scripts/restore.sh ./kasrt-backup-<tanggal>.tar.gz
+./scripts/restore.sh "$HOME/kasrt-backups/kasrt-backup-<tanggal>.tar.gz"
 ```
 
-Restore menimpa seluruh isi volume `kasrt-data`, jadi script meminta konfirmasi dengan mengetik `RESTORE`. Sebelum menimpa, script membuat arsip pengaman `kasrt-pre-restore-<tanggal>.tar.gz` berisi data volume yang sedang aktif. Untuk volume aplikasi utama, script menghentikan service `app` selama restore lalu menjalankannya kembali setelah restore berhasil; kalau restore gagal, service dibiarkan berhenti supaya database setengah jadi tidak dipakai.
+Restore menimpa seluruh isi volume `kasrt-data`, jadi script meminta konfirmasi dengan mengetik `RESTORE`. Sebelum menimpa, script membuat arsip pengaman `kasrt-pre-restore-<tanggal>.tar.gz` berisi data volume yang sedang aktif. Arsip pengaman itu mengikuti aturan lokasi dan permission yang sama: default `$HOME/kasrt-backups`, harus di luar repo, dan mode `600`. File backup input boleh berada di mana saja, termasuk arsip lama di `./backups/`; yang dijaga hanya lokasi output arsip pengaman. Untuk volume aplikasi utama, script menghentikan service `app` selama restore lalu menjalankannya kembali setelah restore berhasil; kalau restore gagal, service dibiarkan berhenti supaya database setengah jadi tidak dipakai.
 
 Untuk menguji restore ke volume lain tanpa menyentuh volume aktif:
 
 ```sh
-VOLUME_NAME=kasrt-restore-test ./scripts/restore.sh ./kasrt-backup-<tanggal>.tar.gz
+VOLUME_NAME=kasrt-restore-test ./scripts/restore.sh "$HOME/kasrt-backups/kasrt-backup-<tanggal>.tar.gz"
 ```
+
+Bila masih ada arsip lama di `./backups/` atau di root repo, pindahkan manual sekali ke luar repo, misalnya ke `$HOME/kasrt-backups/`, lalu pastikan permission file tetap privat. Script tidak memindahkan atau menghapus arsip lama secara otomatis.
 
 ## Lupa passphrase
 
