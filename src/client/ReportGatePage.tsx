@@ -61,6 +61,10 @@ function descInline(value: string) {
   return value ? <span className="desc-inline">{value}</span> : null;
 }
 
+function descriptionWithCorrection(description: string, isReversal: boolean) {
+  return `${description}${isReversal ? ' (koreksi)' : ''}`;
+}
+
 function sectionHeading(id: string, sectionNumber: number, title: string) {
   return (
     <h2 id={id}>
@@ -301,16 +305,17 @@ function MonthlyReportDocument({ report }: { report: ReportReadyForRole }) {
               {report.transfers.length === 0 && <tr className="report-empty-row"><td colSpan={5}>Tidak ada pindah dana pada periode ini.</td></tr>}
               {report.transfers.map((transfer, index) => {
                 const description = 'description' in transfer ? transfer.description : transfer.label;
+                const fullDescription = descriptionWithCorrection(description, 'entryKind' in transfer && transfer.entryKind === 'reversal');
                 return (
                   <tr key={`transfer-${transfer.txDate}-${index}`}>
                     <td>{reportDate(transfer.txDate)}</td>
                     <td>
                       {transfer.fromLabel}
                       <span className="to-inline"> → {transfer.toLabel}</span>
-                      {descInline(description)}
+                      {descInline(fullDescription)}
                     </td>
                     <td className="col-desc">{transfer.toLabel}</td>
-                    <td className="col-desc">{description}{'entryKind' in transfer && transfer.entryKind === 'reversal' ? ' (koreksi)' : ''}</td>
+                    <td className="col-desc">{fullDescription}</td>
                     <td className="numeric">{money(transfer.amountSen)}</td>
                   </tr>
                 );
@@ -370,13 +375,14 @@ function MonthlyReportDocument({ report }: { report: ReportReadyForRole }) {
               {report.expenseDetails.length === 0 && <tr className="report-empty-row"><td colSpan={5}>Tidak ada pengeluaran pada periode ini.</td></tr>}
               {report.expenseDetails.map((expense, index) => {
                 const description = 'description' in expense ? expense.description : expense.label;
+                const fullDescription = descriptionWithCorrection(description, 'entryKind' in expense && expense.entryKind === 'reversal');
                 const category = 'categoryName' in expense ? expense.categoryName : expense.label;
                 return (
                   <tr key={`expense-${expense.txDate}-${index}`}>
                     <td>{reportDate(expense.txDate)}</td>
                     <td className="col-desc">{expense.accountLabel}</td>
-                    <td>{category}{descInline(`${description} · ${expense.accountLabel}`)}</td>
-                    <td className="col-desc">{description}{'entryKind' in expense && expense.entryKind === 'reversal' ? ' (koreksi)' : ''}</td>
+                    <td>{category}{descInline(`${fullDescription} · ${expense.accountLabel}`)}</td>
+                    <td className="col-desc">{fullDescription}</td>
                     <td className="numeric">{money(expense.amountSen)}</td>
                   </tr>
                 );
@@ -503,14 +509,15 @@ function ExpensesTable({ section }: { section: ReportAccountForRole }) {
               </tr>
               {category.items.map((item, index) => {
                 const description = 'description' in item ? item.description : item.label;
+                const fullDescription = descriptionWithCorrection(description, 'entryKind' in item && item.entryKind === 'reversal');
                 return (
                   <tr key={`${category.categoryName}-${item.txDate}-${index}`}>
                     <td>{reportDate(item.txDate)}</td>
                     <td>
                       <span className="report-cat-name">{'categoryName' in item ? item.categoryName : category.categoryName}</span>
-                      {descInline(description)}
+                      {descInline(fullDescription)}
                     </td>
-                    <td className="col-desc">{description}{'entryKind' in item && item.entryKind === 'reversal' ? ' (koreksi)' : ''}</td>
+                    <td className="col-desc">{fullDescription}</td>
                     <td className="numeric">{money(item.amountSen)}</td>
                   </tr>
                 );

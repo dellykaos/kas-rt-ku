@@ -3189,6 +3189,7 @@ select:focus-visible {
   }
 
   .report-table col.col-kind,
+  .report-table col.col-account,
   .report-table col.col-category9 {
     width: auto;
   }
@@ -3346,10 +3347,6 @@ select:focus-visible {
 }
 
 @container sheet (max-width: 299px) {
-  .report-table col.col-date {
-    width: 48px;
-  }
-
   .household-status-table col.col-kavling {
     width: 40px;
   }
