@@ -36,6 +36,16 @@ log=\${MOCK_DOCKER_LOG:-/dev/null}
 printf '%s\n' "$*" >> "$log" 2>/dev/null || true
 
 if [ "$1" = 'volume' ] && [ "$2" = 'inspect' ]; then
+  count_file=\${MOCK_DOCKER_INSPECT_COUNT_FILE:-/dev/null}
+  count=0
+  if [ -f "$count_file" ]; then
+    count=$(cat "$count_file" 2>/dev/null || printf '0')
+  fi
+  count=$((count + 1))
+  printf '%s' "$count" > "$count_file" 2>/dev/null || true
+  if [ "\${MOCK_VOLUME_FAIL_ON_SECOND_INSPECT:-0}" = '1' ] && [ "$count" -eq 2 ]; then
+    exit 1
+  fi
   if [ "\${MOCK_VOLUME_EXISTS:-0}" = '1' ]; then
     exit 0
   fi
@@ -156,6 +166,7 @@ function baseEnv(harness: Harness, overrides: Record<string, string> = {}): Reco
     HOME: harness.home,
     TERM: 'xterm',
     MOCK_DOCKER_LOG: harness.dockerLog,
+    MOCK_DOCKER_INSPECT_COUNT_FILE: join(harness.root, 'inspect-count'),
     VOLUME_NAME: 'kasrt-reset-test',
     BACKUP_DIR: harness.backupDir,
     ...overrides
@@ -333,6 +344,48 @@ describe('perilaku scripts/reset-passphrase.sh', () => {
     expect(helperIndex).toBeGreaterThan(stopIndex);
     expect(startIndex).toBeGreaterThan(helperIndex);
     expect(countLines(lines, ' start app')).toBe(1);
+  });
+
+
+  it('menolak BACKUP_DIR symlink/../ yang secara fisik berada di dalam repo', async () => {
+    const harness = await createHarness();
+    const linkToScripts = join(harness.root, 'link-ke-scripts');
+    await symlink(join(repoRoot, 'scripts'), linkToScripts, 'dir');
+
+    const result = await runWrapper(harness, {
+      cwd: harness.root,
+      env: {
+        BACKUP_DIR: `${linkToScripts}/../output-sembunyi`,
+        MOCK_VOLUME_EXISTS: '1'
+      }
+    });
+
+    expect(result.exitCode).toBe(2);
+    expect(result.output).toContain('Direktori backup harus berada di luar repo.');
+    expect(await readDockerLog(harness)).toEqual([]);
+  });
+
+  it('inspect volume kedua yang gagal di backup menghentikan reset sebelum stop app atau helper', async () => {
+    const harness = await createHarness();
+
+    const result = await runWrapper(harness, {
+      cwd: harness.root,
+      env: {
+        VOLUME_NAME: 'kasrt-data',
+        MOCK_VOLUME_EXISTS: '1',
+        MOCK_VOLUME_FAIL_ON_SECOND_INSPECT: '1',
+        MOCK_APP_RUNNING: '1'
+      }
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain('Volume kasrt-data tidak ditemukan atau Docker tidak tersedia. Periksa VOLUME_NAME.');
+    const lines = await readDockerLog(harness);
+    expect(countLines(lines, 'volume inspect kasrt-data')).toBe(2);
+    expect(countLines(lines, ' stop app')).toBe(0);
+    expect(countLines(lines, 'reset-passphrase.js')).toBe(0);
+    expect(countLines(lines, 'run --rm ')).toBe(0);
+    await expect(readdir(harness.backupDir)).rejects.toThrow();
   });
 
   it('helper gagal tetap mencoba start app dan status helper diteruskan bila start berhasil', async () => {
