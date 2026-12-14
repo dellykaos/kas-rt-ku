@@ -751,7 +751,7 @@ export default function CashPage({ onOpenSettings, initialMonth, readOnly = fals
                               {reversed && <p>Dikoreksi oleh entri reversal #{transaction.reversedByTxId}{reversalInList ? ` tanggal ${formatDate(reversalInList.txDate)}` : ''}.</p>}
                               {transaction.hasReceipt && <a href={`/api/cash-transactions/${transaction.id}/receipt`} target="_blank" rel="noreferrer">Lihat foto nota</a>}
                             </div>
-                            {!isReversal && !reversed && (
+                            {!readOnly && !isReversal && !reversed && (
                               <div className="button-row card-actions cash-card-actions">
                                 <button className="danger-button" type="button" disabled={reversalPendingId === transaction.id} onClick={() => void reverseTransaction(transaction)}>
                                   {reversalPendingId === transaction.id ? 'Memproses…' : 'Koreksi transaksi'}
