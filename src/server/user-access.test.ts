@@ -113,6 +113,27 @@ describe('login multi-user dan role session', () => {
     expect(bendahara.status).toBe(200);
     close();
   }, 15000);
+
+  it('menahan seluruh login dari IP yang sama setelah 30 kegagalan agregat lintas username', async () => {
+    const { app, db, close } = makeApp();
+    await setup(app);
+    for (let index = 0; index < 6; index += 1) {
+      const user = insertUser(db, `korban${index + 1}`, 'viewer');
+      db.update(users).set({ passphraseHash: 'hash-tidak-valid' }).where(eq(users.id, user.id)).run();
+    }
+
+    for (let round = 0; round < 5; round += 1) {
+      for (let index = 0; index < 6; index += 1) {
+        const wrong = await login(app, `korban${index + 1}`, 'salah-total');
+        expect(wrong.status).toBe(401);
+      }
+    }
+
+    const locked = await login(app, 'bendahara', passphrase);
+    expect(locked.status).toBe(429);
+    expect(await locked.json()).toEqual({ error: 'Terlalu banyak percobaan masuk. Coba lagi satu menit kemudian.' });
+    close();
+  }, 15000);
 });
 
 describe('API kelola user', () => {
@@ -185,6 +206,36 @@ describe('API kelola user', () => {
 
     const oldSession = await app.request('/api/auth/session', { headers: { cookie: targetCookie } });
     expect(oldSession.status).toBe(401);
+    close();
+  });
+
+  it('dua Bendahara yang saling menurunkan role tidak dapat sama-sama sukses', async () => {
+    const { app, db, close } = makeApp();
+    const firstCookie = await setup(app);
+    insertUser(db, 'bendahara2', 'bendahara');
+    const secondCookie = await loginInserted(app, 'bendahara2');
+    const firstPatch = {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie: firstCookie, ...userHeader },
+      body: JSON.stringify({ role: 'viewer' })
+    };
+    const secondPatch = {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie: secondCookie, ...userHeader },
+      body: JSON.stringify({ role: 'viewer' })
+    };
+
+    const [firstResponse, secondResponse] = await Promise.all([
+      app.request('/api/users/2', firstPatch),
+      app.request('/api/users/1', secondPatch)
+    ]);
+    const statuses = [firstResponse.status, secondResponse.status].sort((left, right) => left - right);
+    expect(statuses[0]).toBe(200);
+    expect([401, 403, 409]).toContain(statuses[1]);
+
+    const remaining = db.select().from(users).all()
+      .filter((row) => row.role === 'bendahara' && row.isActive);
+    expect(remaining).toHaveLength(1);
     close();
   });
 

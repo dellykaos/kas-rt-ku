@@ -263,7 +263,7 @@ export default function App() {
           {page === 'pembayaran' && visible.all.includes('pembayaran') && <PaymentsPage readOnly={role === 'rt'} />}
           {page === 'kas' && visible.all.includes('kas') && <CashPage key={cashInitialMonth ?? 'current'} initialMonth={cashInitialMonth} readOnly={role === 'rt'} onOpenSettings={() => openPage('pengaturan')} />}
           {page === 'laporan' && visible.all.includes('laporan') && <ReportGatePage key={reportInitialMonth ?? 'current'} initialMonth={reportInitialMonth} role={role} onOpenSettings={() => openPage('pengaturan')} />}
-          {page === 'impor' && <BankImportPage />}
+          {page === 'impor' && visible.all.includes('impor') && <BankImportPage />}
           {page === 'tunggakan' && visible.all.includes('tunggakan') && <ArrearsPage readOnly={role === 'rt'} />}
           {page === 'pengaturan' && visible.all.includes('pengaturan') && <SettingsPage role={role} demoMode={demoMode} onSessionExpired={() => setAuthState('login')} />}
           {page === 'akun' && <AccountSecuritySettings demoMode={demoMode} onSessionExpired={() => setAuthState('login')} />}
