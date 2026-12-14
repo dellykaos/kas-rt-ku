@@ -130,6 +130,74 @@ async function seedReportData(context: BrowserContext) {
   expect(transfer.ok(), await transfer.text()).toBeTruthy();
 }
 
+function jakartaDateParts(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(date);
+  const value = Object.fromEntries(parts.filter((part) => part.type !== 'literal').map((part) => [part.type, part.value]));
+  return {
+    year: Number(value.year),
+    month: Number(value.month),
+    day: Number(value.day),
+    date: `${value.year}-${value.month}-${value.day}`
+  };
+}
+
+function reportMonthForDate(parts: ReturnType<typeof jakartaDateParts>) {
+  const monthIndex = parts.month - 1 + (parts.day >= 25 ? 1 : 0);
+  const date = new Date(parts.year, monthIndex, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+async function seedNarrowReversalData(context: BrowserContext) {
+  await seedReportData(context);
+  const today = jakartaDateParts();
+  const month = reportMonthForDate(today);
+  const categories = await context.request.get(`${baseUrl}/api/expense-categories`);
+  expect(categories.ok()).toBeTruthy();
+  const categoryRows = await categories.json() as Array<{ id: number; name: string }>;
+  const categoryId = categoryRows.find((row) => row.name === 'Token listrik')?.id ?? categoryRows[0].id;
+
+  const expense = await context.request.post(`${baseUrl}/api/cash-transactions`, {
+    data: {
+      txDate: today.date,
+      kind: 'expense',
+      accountId: 'bca',
+      categoryId,
+      description: 'Beli lampu fiktif',
+      amountSen: 123_400,
+      period: month,
+      idempotencyKey: 'report-e2e-narrow-reversal-expense'
+    }
+  });
+  expect(expense.ok(), await expense.text()).toBeTruthy();
+  const expenseBody = await expense.json() as { id: number };
+  const expenseReversal = await context.request.post(`${baseUrl}/api/cash-transactions/${expenseBody.id}/reverse`);
+  expect(expenseReversal.ok(), await expenseReversal.text()).toBeTruthy();
+
+  const transfer = await context.request.post(`${baseUrl}/api/cash-transactions`, {
+    data: {
+      txDate: today.date,
+      kind: 'transfer',
+      accountId: 'bca',
+      transferToAccountId: 'cash',
+      description: 'Pindah fiktif',
+      amountSen: 456_700,
+      period: month,
+      idempotencyKey: 'report-e2e-narrow-reversal-transfer'
+    }
+  });
+  expect(transfer.ok(), await transfer.text()).toBeTruthy();
+  const transferBody = await transfer.json() as { id: number };
+  const transferReversal = await context.request.post(`${baseUrl}/api/cash-transactions/${transferBody.id}/reverse`);
+  expect(transferReversal.ok(), await transferReversal.text()).toBeTruthy();
+
+  return { month };
+}
+
 test('laporan 10 bagian menjaga privasi, menyalin ringkasan WA, dan dapat dirender sebagai PDF A4', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await authenticate(page);
@@ -181,6 +249,38 @@ test('laporan 10 bagian menjaga privasi, menyalin ringkasan WA, dan dapat dirend
   await page.screenshot({ path: 'test-results/monthly-report-mobile.png', fullPage: true });
   const pdf = await page.pdf({ format: 'A4', printBackground: true, path: 'test-results/monthly-report-a4.pdf' });
   expect(pdf.byteLength).toBeGreaterThan(10_000);
+
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test('lembar sempit menampilkan penanda koreksi dan kolom pindah dana yang terbaca', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await authenticate(page);
+  const { month } = await seedNarrowReversalData(context);
+
+  await openReportPage(page);
+  await page.locator('#report-month').fill(month);
+  await expect(page.getByRole('heading', { name: '1. Judul dan periode' })).toBeVisible();
+
+  const expenseCorrection = page.locator('.desc-inline', { hasText: 'Beli lampu fiktif (koreksi)' });
+  await expect(expenseCorrection).toHaveCount(2);
+  await expect(expenseCorrection.first()).toBeVisible();
+
+  const transferCorrection = page.locator('.desc-inline', { hasText: 'Pindah fiktif (koreksi)' });
+  await expect(transferCorrection).toHaveCount(1);
+  await expect(transferCorrection.first()).toBeVisible();
+
+  const transferSection = page.locator('section[aria-labelledby="report-section-6"]');
+  const reversalRow = transferSection.locator('tbody tr', { hasText: 'Pindah fiktif (koreksi)' }).first();
+  const fromWidth = await reversalRow.locator('td').nth(1).evaluate((cell) => cell.getBoundingClientRect().width);
+  expect(fromWidth).toBeGreaterThan(90);
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  const narrowDateWidth = await reversalRow.locator('td').first().evaluate((cell) => cell.getBoundingClientRect().width);
+  const narrowFromWidth = await reversalRow.locator('td').nth(1).evaluate((cell) => cell.getBoundingClientRect().width);
+  expect(narrowDateWidth).toBeGreaterThanOrEqual(64);
+  expect(narrowFromWidth).toBeGreaterThan(70);
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
