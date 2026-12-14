@@ -1,10 +1,35 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 0 ]; then
-  echo 'Reset passphrase tidak menerima argumen.' >&2
-  exit 2
-fi
+username='bendahara'
+recover=0
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --username)
+      [ "$#" -ge 2 ] || { echo '--username wajib diisi.' >&2; exit 2; }
+      username=$2
+      shift 2
+      ;;
+    --username=*)
+      username=${1#--username=}
+      shift
+      ;;
+    --recover-bendahara)
+      recover=1
+      shift
+      ;;
+    *)
+      echo "Argumen tidak dikenal: $1." >&2
+      exit 2
+      ;;
+  esac
+done
+case $username in
+  *[!A-Za-z0-9._-]*|'')
+    echo 'Username tidak valid.' >&2
+    exit 2
+    ;;
+esac
 
 if [ "${PASSPHRASE+x}" = 'x' ] || [ "${KASRT_PASSPHRASE+x}" = 'x' ] || \
   [ "${KASRT_RESET_PASSPHRASE+x}" = 'x' ] || [ "${RESET_PASSPHRASE+x}" = 'x' ]; then
@@ -117,8 +142,8 @@ case $backup_dir_physical in
 esac
 BACKUP_DIR=$backup_dir_physical
 
-printf 'Reset passphrase user bendahara pada volume %s.\n' "$VOLUME_NAME"
-printf 'Semua sesi login akan dihapus. Backup dibuat di %s sebelum perubahan.\n' "$BACKUP_DIR"
+printf 'Reset passphrase user %s pada volume %s.\n' "$username" "$VOLUME_NAME"
+printf 'Sesi login user tersebut akan dihapus. Backup dibuat di %s sebelum perubahan.\n' "$BACKUP_DIR"
 printf 'Ketik RESET untuk melanjutkan: '
 IFS= read -r confirmation
 
@@ -152,10 +177,16 @@ if [ "$VOLUME_NAME" = 'kasrt-data' ] && [ -f "$compose_file" ] && \
   docker compose -f "$compose_file" stop app >/dev/null
 fi
 
+if [ "$recover" -eq 1 ]; then
+  helper_args="--username $username --recover-bendahara"
+else
+  helper_args="--username $username"
+fi
+
 set +e
 docker compose -f "$compose_file" run --rm --no-deps \
   -v "$VOLUME_NAME:/data" \
-  app node dist/server/cli/reset-passphrase.js
+  app node dist/server/cli/reset-passphrase.js $helper_args
 helper_status=$?
 set -e
 

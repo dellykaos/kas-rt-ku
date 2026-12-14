@@ -522,7 +522,7 @@ describe('snapshot target dan no-write', () => {
       const dbPath = join(tempRoot, 'target.db');
       const created = createDatabase(dbPath);
       const now = new Date().toISOString();
-      const user = created.db.insert(users).values({ username: 'bendahara-sintetis', passphraseHash: 'hash', createdAt: now }).returning().get();
+      const user = created.db.insert(users).values({ username: 'bendahara-sintetis', passphraseHash: 'hash', displayName: 'Bendahara Sintetis', role: 'bendahara', isActive: true, authVersion: 1, createdAt: now }).returning().get();
       const household = created.db.insert(households).values({
         houseNumber: 1,
         houseLetter: '',

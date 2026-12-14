@@ -62,13 +62,15 @@ pnpm seed:demo -- --db ./data/demo.db
 DB_PATH=./data/demo.db pnpm dev
 ```
 
-Buka alamat yang ditampilkan Vite (biasanya `http://127.0.0.1:5173`) lalu masuk dengan passphrase demo:
+Buka alamat yang ditampilkan Vite (biasanya `http://127.0.0.1:5173`) lalu masuk dengan salah satu akun demo:
 
-```text
-demo-kasrt
-```
+| Username | Passphrase | Peran |
+| --- | --- | --- |
+| `bendahara` | `demo-kasrt` | Bendahara |
+| `rt.demo` | `demo-rt` | RT |
+| `viewer.demo` | `demo-viewer` | Viewer |
 
-Saat database memiliki flag demo, aplikasi menampilkan banner “Mode demo: seluruh data fiktif. Passphrase demo ada di README.” di layar login dan layar setelah login. Passphrase tidak ditulis di klien; banner hanya mengarahkan pembaca ke README.
+Saat database memiliki flag demo, aplikasi menampilkan banner “Mode demo: seluruh data fiktif. Akun demo ada di README.” di layar login dan layar setelah login. Passphrase tidak ditulis di klien; banner hanya mengarahkan pembaca ke README.
 
 Untuk mencoba alur impor, gunakan CSV fiktif yang dibuat oleh seed di `./data/mutasi-bca-demo.csv` (path yang sama juga dicetak oleh perintah `pnpm seed:demo`; untuk `--db` di lokasi lain, CSV ditulis di direktori yang sama dengan database). File itu memakai rekening `1234567890` a.n. `BENDAHARA CONTOH` dan berisi transaksi non-iuran yang seharusnya terbuang oleh filter privasi. Jalankan ulang seed dengan `--force` bila file demo perlu diperbarui mengikuti tanggal hari ini.
 
@@ -80,7 +82,7 @@ pnpm seed:demo -- --db ./data/demo.db --force
 
 `--force` hanya untuk file database demo. Script menolak path production `data/kas-rt.db`, path `/data/kas-rt.db`, target di volume production `/data`, dan path yang sama dengan `DB_PATH` walaupun `--force` diberikan. Tidak ada tombol reset demo di UI.
 
-Flag `demo_mode` sengaja tidak menjadi pengaturan yang bisa diubah lewat API: `GET /settings` tidak membawanya dan `PUT /settings` menolaknya. Endpoint ganti passphrase sudah tersedia di Pengaturan untuk database non-demo dan menolak perubahan saat mode demo aktif.
+Flag `demo_mode` sengaja tidak menjadi pengaturan yang bisa diubah lewat API: `GET /settings` tidak membawanya dan `PUT /settings` menolaknya. Endpoint ganti passphrase tersedia di halaman Akun Saya (juga tampil di Pengaturan untuk Bendahara) pada database non-demo dan menolak perubahan saat mode demo aktif.
 
 ## Menjalankan dengan Docker
 

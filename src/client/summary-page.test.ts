@@ -22,6 +22,7 @@ import type { CashSummaryDaily, Household } from './api';
 
 const baseSummary: DuesSummary = {
   date: '2026-12-04',
+  book_month: '2026-12',
   household_count: 44,
   billed_month: '2026-12',
   due_date: '2026-12-05',
@@ -71,6 +72,7 @@ describe('summary page helpers', () => {
 describe('SummaryPage server-rendered loading state', () => {
   it('mengumumkan loading tanpa menampilkan Rp0 palsu', () => {
     const html = renderToStaticMarkup(createElement(SummaryPage, {
+      role: 'bendahara',
       onOpenHouseholds: () => undefined,
       onOpenHousehold: () => undefined,
       onOpenPayments: () => undefined,

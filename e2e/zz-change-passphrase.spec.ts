@@ -37,7 +37,8 @@ test.describe.serial('ganti passphrase dari Pengaturan', () => {
     expect(replayed.status()).toBe(401);
 
     await page.getByRole('button', { name: 'Keluar', exact: true }).first().click();
-    await expect(page.getByRole('heading', { name: 'Masuk sebagai bendahara' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Masuk ke Kas RT-ku' })).toBeVisible();
+    await page.getByRole('textbox', { name: 'Username' }).fill('bendahara');
     await page.getByRole('textbox', { name: 'Passphrase' }).fill(rotatedPassphrase);
     await page.locator('form button[type="submit"]').click();
     await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
@@ -118,7 +119,7 @@ test.describe.serial('ganti passphrase dari Pengaturan', () => {
     await page.getByLabel('Ulangi passphrase baru').fill(rotatedPassphrase);
     await page.getByRole('button', { name: 'Ganti passphrase' }).click();
 
-    await expect(page.getByRole('heading', { name: 'Masuk sebagai bendahara' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Masuk ke Kas RT-ku' })).toBeVisible();
   });
 
   test('saat pending tombol dan field disabled serta hanya ada satu request', async ({ page }) => {

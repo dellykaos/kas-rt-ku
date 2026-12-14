@@ -15,10 +15,12 @@ function order(source: string, needles: string[]): void {
 }
 
 describe('scripts/reset-passphrase.sh', () => {
-  it('menolak argumen dan stdin non-TTY sebelum meminta RESET, dan RESET diminta sebelum backup', () => {
+  it('memvalidasi argumen username/recovery dan stdin non-TTY sebelum meminta RESET, dan RESET diminta sebelum backup', () => {
     const source = wrapperSource();
     order(source, [
-      'if [ "$#" -ne 0 ]',
+      'while [ "$#" -gt 0 ]; do',
+      '--recover-bendahara',
+      'Username tidak valid',
       'KASRT_RESET_PASSPHRASE',
       '[ ! -t 0 ]',
       'Ketik RESET untuk melanjutkan:',
@@ -43,6 +45,7 @@ describe('scripts/reset-passphrase.sh', () => {
     const source = wrapperSource();
     expect(source).toContain('run --rm --no-deps');
     expect(source).toContain('-v "$VOLUME_NAME:/data"');
-    expect(source).toContain('node dist/server/cli/reset-passphrase.js');
+    expect(source).toContain('node dist/server/cli/reset-passphrase.js $helper_args');
+    expect(source).toContain('helper_args="--username $username --recover-bendahara"');
   });
 });

@@ -228,4 +228,130 @@ describe('monthly report API', () => {
 
     close();
   });
+
+  it('memproyeksikan laporan Viewer sebagai allowlist tanpa description, identitas, atau tautan sensitif', async () => {
+    const { app, db, close } = makeApp();
+    const cookie = await authedCookie(app);
+    await app.request('/api/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({
+        bca_account_no: 'SENTINEL_NO_REKENING_FIKTIF',
+        bca_account_name: 'SENTINEL_NAMA_PEMILIK_REKENING_FIKTIF',
+        treasurer_name: 'SENTINEL_BENDAHARA_FIKTIF',
+        deputy_name: 'SENTINEL_WAKIL_FIKTIF'
+      })
+    });
+    await confirmOpening(app, cookie);
+    await seedSentinelReport(db);
+    const owner = db.select().from(users).get();
+    if (!owner) throw new Error('user fixture belum ada');
+    db.insert(cashTransactions).values({
+      txDate: '2026-01-08',
+      kind: 'expense',
+      accountId: 'bca',
+      transferToAccountId: null,
+      categoryId: 1,
+      description: 'SENTINEL_DESKRIPSI_BEBAS_FIKTIF',
+      amountSen: 100_000_000,
+      entryKind: 'normal',
+      reversesTxId: null,
+      receiptImage: null,
+      receiptMime: null,
+      idempotencyKey: null,
+      recordedBy: owner.id,
+      createdAt: '2026-01-08T00:00:00.000Z'
+    }).run();
+    db.insert(users).values({
+      username: 'viewer1',
+      passphraseHash: owner.passphraseHash,
+      displayName: 'Viewer Fiktif',
+      role: 'viewer',
+      isActive: true,
+      authVersion: 1,
+      createdAt: '2026-01-01T00:00:00.000Z'
+    }).run();
+    const viewerLogin = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'viewer1', passphrase: 'passphrase-rt-1' })
+    });
+    const viewerCookie = extractSessionCookie(viewerLogin);
+
+    const response = await app.request('/api/reports/monthly?month=2026-01&place=Kota%20Fiktif', { headers: { cookie: viewerCookie } });
+    expect(response.status).toBe(200);
+    const report = await response.json();
+    expect(report.projection).toBe('viewer');
+    expect(report.signature).toEqual({ place: 'Kota Fiktif', date: '2026-01-24' });
+    expect(report.householdStatuses[0]).toEqual({
+      label: '6A',
+      status: 'Sudah',
+      remainingArrearsMonths: 0,
+      totalActiveArrearsAmountSen: 0
+    });
+    const expenseItem = report.bca.expenses.byCategory.find((row: { categoryName: string }) => row.categoryName === 'Token listrik')?.items[0];
+    expect(expenseItem).toEqual({ txDate: '2026-01-08', label: 'Pengeluaran', amountSen: 100_000_000 });
+    const serialized = JSON.stringify(report);
+    expect(serialized).toContain('Token listrik');
+    for (const forbidden of [
+      'SENTINEL_NAMA_KK_FIKTIF',
+      'SENTINEL_WA_FIKTIF',
+      'SENTINEL_NO_REKENING_FIKTIF',
+      'SENTINEL_NAMA_PEMILIK_REKENING_FIKTIF',
+      'SENTINEL_BENDAHARA_FIKTIF',
+      'SENTINEL_WAKIL_FIKTIF',
+      'SENTINEL_DESKRIPSI_BEBAS_FIKTIF',
+      'description',
+      'paymentId',
+      'householdId',
+      'treasurerName',
+      'deputyName',
+      'entryKind',
+      'reverses'
+    ]) {
+      expect(serialized).not.toContain(forbidden);
+    }
+
+    const csvResponse = await app.request('/api/reports/monthly.csv?month=2026-01&place=Kota%20Fiktif', { headers: { cookie: viewerCookie } });
+    expect(csvResponse.status).toBe(200);
+    const csv = await csvResponse.text();
+    expect(csv).toContain('Token listrik');
+    expect(csv).not.toContain('SENTINEL_DESKRIPSI_BEBAS_FIKTIF');
+    expect(csv).not.toContain('SENTINEL_BENDAHARA_FIKTIF');
+    expect(csv).not.toContain('Bendahara,');
+
+    close();
+  });
+
+  it('summary dues menyediakan book_month dari cutoff database untuk Viewer', async () => {
+    const { app, db, close } = makeApp();
+    await authedCookie(app);
+    const owner = db.select().from(users).get();
+    if (!owner) throw new Error('user fixture belum ada');
+    db.insert(users).values({
+      username: 'viewer1',
+      passphraseHash: owner.passphraseHash,
+      displayName: 'Viewer Fiktif',
+      role: 'viewer',
+      isActive: true,
+      authVersion: 1,
+      createdAt: '2026-01-01T00:00:00.000Z'
+    }).run();
+    const viewerLogin = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'viewer1', passphrase: 'passphrase-rt-1' })
+    });
+    const viewerCookie = extractSessionCookie(viewerLogin);
+    const summary = await app.request('/api/summary/dues?date=2026-01-10', { headers: { cookie: viewerCookie } });
+    expect(summary.status).toBe(200);
+    expect(await summary.json()).toMatchObject({ date: '2026-01-10', book_month: '2026-01' });
+
+    for (const path of ['/api/households', '/api/settings', '/api/arrears', '/api/payments', '/api/cash-transactions']) {
+      const forbidden = await app.request(path, { headers: { cookie: viewerCookie } });
+      expect(forbidden.status, path).toBe(403);
+    }
+    close();
+  });
+
 });

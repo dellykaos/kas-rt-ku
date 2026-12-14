@@ -116,6 +116,23 @@ describe('database foundation', () => {
   });
 
 
+  it('menegakkan CHECK role/is_active dan index username case-insensitive', () => {
+    const { db, close } = createDatabase(':memory:');
+    const base = {
+      username: 'bendahara',
+      passphraseHash: 'hash',
+      displayName: 'Bendahara',
+      role: 'bendahara' as const,
+      isActive: true,
+      authVersion: 1,
+      createdAt: new Date().toISOString()
+    };
+    db.insert(users).values(base).run();
+    expect(() => db.insert(users).values({ ...base, username: 'BENDAHARA' }).run()).toThrow();
+    expect(() => db.insert(users).values({ ...base, username: 'lain', role: 'admin' as never }).run()).toThrow();
+    close();
+  });
+
   it('menyediakan tabel riwayat additive tanpa kolom uang, tanggal bayar, metode, akun, narasi, atau hardship', () => {
     const { sqlite, close } = createDatabase(':memory:');
     const tables = sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('household_import_batches', 'household_monthly_history') ORDER BY name").all() as { name: string }[];
@@ -126,6 +143,33 @@ describe('database foundation', () => {
     const unique = sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'household_monthly_history_household_month_unique'").get();
     expect(unique).toBeTruthy();
     close();
+  });
+
+  it('preflight menolak migrasi bila username case-insensitive bertabrakan tanpa mengubah data', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'kasrt-user-preflight-'));
+    try {
+      const dbPath = join(directory, 'collision.db');
+      const sqlite = new Database(dbPath);
+      sqlite.exec(`CREATE TABLE users (
+        id integer PRIMARY KEY AUTOINCREMENT,
+        username text NOT NULL UNIQUE,
+        passphrase_hash text NOT NULL,
+        created_at text NOT NULL
+      )`);
+      const now = new Date().toISOString();
+      sqlite.prepare('INSERT INTO users (username, passphrase_hash, created_at) VALUES (?, ?, ?)').run('bendahara', 'hash1', now);
+      sqlite.prepare('INSERT INTO users (username, passphrase_hash, created_at) VALUES (?, ?, ?)').run('BENDAHARA', 'hash2', now);
+      sqlite.close();
+
+      expect(() => createDatabase(dbPath)).toThrow(/username case-insensitive bertabrakan/);
+      const verify = new Database(dbPath, { readonly: true });
+      const columns = verify.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+      expect(columns.map((row) => row.name)).toEqual(['id', 'username', 'passphrase_hash', 'created_at']);
+      expect(verify.prepare('SELECT count(*) AS count FROM users').get()).toEqual({ count: 2 });
+      verify.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
 });
@@ -160,11 +204,9 @@ describe('migrasi kas dari database M2', () => {
         { id: 'bca', name: 'Rekening BCA', openingBalanceSen: 0, createdAt: now },
         { id: 'cash', name: 'Cash', openingBalanceSen: 0, createdAt: now }
       ]).run();
-      const user = oldDb.insert(users).values({
-        username: 'bendahara',
-        passphraseHash: 'hash-fiktif',
-        createdAt: now
-      }).returning().get();
+      sqlite.prepare('INSERT INTO users (username, passphrase_hash, created_at) VALUES (?, ?, ?)').run('bendahara', 'hash-fiktif', now);
+      sqlite.prepare('INSERT INTO users (username, passphrase_hash, created_at) VALUES (?, ?, ?)').run('cadangan', 'hash-fiktif-2', now);
+      const user = { id: Number((sqlite.prepare('SELECT id FROM users WHERE username = ?').get('bendahara') as { id: number } | undefined)?.id ?? 0) };
       const household = oldDb.insert(households).values({
         houseNumber: 6,
         houseLetter: 'A',
@@ -209,6 +251,9 @@ describe('migrasi kas dari database M2', () => {
         confirmedBy: null
       });
       expect(readCashOpening(migrated.db).status).toBe('unconfigured');
+      const migratedUsers = migrated.db.select().from(users).all();
+      expect(migratedUsers.find((row) => row.username === 'bendahara')).toMatchObject({ displayName: 'Bendahara', role: 'bendahara', isActive: true, authVersion: 1 });
+      expect(migratedUsers.find((row) => row.username === 'cadangan')).toMatchObject({ displayName: 'cadangan', role: 'viewer', isActive: false, authVersion: 1 });
       expect(migrated.db.select().from(expenseCategories).all().map((row) => row.name)).toContain('Koreksi saldo');
       const backups = readdirSync(tempRoot).filter((name) => name.includes('.pre-migration-') && name.endsWith('.bak'));
       expect(backups).toHaveLength(1);

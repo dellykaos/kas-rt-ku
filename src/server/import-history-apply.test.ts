@@ -14,7 +14,7 @@ import { allocatePayment, arrearsFor } from '../shared/domain.js';
 function seedTarget(openingArrearsMonths = 2, dbPath = ':memory:') {
   const database = createDatabase(dbPath);
   const now = '2026-12-10T00:00:00.000Z';
-  const user = database.db.insert(users).values({ username: 'bendahara-sintetis', passphraseHash: 'hash', createdAt: now }).returning().get();
+  const user = database.db.insert(users).values({ username: 'bendahara-sintetis', passphraseHash: 'hash', displayName: 'Bendahara Sintetis', role: 'bendahara', isActive: true, authVersion: 1, createdAt: now }).returning().get();
   const household = database.db.insert(households).values({
     houseNumber: 7,
     houseLetter: '',
@@ -26,7 +26,7 @@ function seedTarget(openingArrearsMonths = 2, dbPath = ':memory:') {
     openingArrearsMonths,
     createdAt: now
   }).returning().get();
-  database.db.insert(users).values({ username: 'cadangan', passphraseHash: 'hash2', createdAt: now }).run();
+  database.db.insert(users).values({ username: 'cadangan', passphraseHash: 'hash2', displayName: 'Cadangan', role: 'viewer', isActive: false, authVersion: 1, createdAt: now }).run();
   return { database, household, user };
 }
 

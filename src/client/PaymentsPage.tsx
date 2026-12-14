@@ -39,7 +39,7 @@ function newIdempotencyKey(): string {
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-export default function PaymentsPage() {
+export default function PaymentsPage({ readOnly = false }: { readOnly?: boolean } = {}) {
   const [households, setHouseholds] = useState<Household[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [payments, setPayments] = useState<PaymentEntry[]>([]);
@@ -230,6 +230,7 @@ export default function PaymentsPage() {
       </div>
 
       <div className="payment-layout">
+        {!readOnly && (
         <section className="panel" aria-labelledby="payment-form-title">
           <h2 id="payment-form-title">Catat pembayaran</h2>
           <form className="settings-form" onSubmit={submitPayment}>
@@ -292,6 +293,7 @@ export default function PaymentsPage() {
             </button>
           </form>
         </section>
+        )}
 
         <section className="panel payment-list-panel" aria-labelledby="payment-list-title">
           <h2 id="payment-list-title">Entri pembayaran</h2>
@@ -336,7 +338,7 @@ export default function PaymentsPage() {
                     </div>
                     {isReversal && <p className="payment-pair-note">Membalikkan entri #{payment.reverses_payment_id}.</p>}
                     {reversed && <p className="payment-pair-note">Dibatalkan oleh entri #{payment.reversed_by_payment_id}.</p>}
-                    {!isReversal && !reversed && (
+                    {!readOnly && !isReversal && !reversed && (
                       <>
                         <div className="button-row card-actions">
                           {receiptDraft && (

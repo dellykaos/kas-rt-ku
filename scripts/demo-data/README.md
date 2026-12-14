@@ -2,7 +2,7 @@
 
 Seluruh data di direktori ini fiktif dan hanya untuk mode demo portofolio.
 
-- Passphrase demo: `demo-kasrt`
+- Akun demo: `bendahara` / `demo-kasrt`, `rt.demo` / `demo-rt`, `viewer.demo` / `demo-viewer`
 - Rekening CSV mutasi fiktif: `1234567890` a.n. `BENDAHARA CONTOH`
 - Prefix nomor WA fiktif: `62812000000xx`
 

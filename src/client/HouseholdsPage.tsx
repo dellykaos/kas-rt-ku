@@ -32,7 +32,7 @@ function currentMonth(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
-export default function HouseholdsPage({ focusHouseholdId }: { focusHouseholdId?: number } = {}) {
+export default function HouseholdsPage({ focusHouseholdId, readOnly = false }: { focusHouseholdId?: number; readOnly?: boolean } = {}) {
   const [households, setHouseholds] = useState<Household[]>([]);
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<HouseholdFormValues>(emptyHouseholdForm);
@@ -202,6 +202,7 @@ export default function HouseholdsPage({ focusHouseholdId }: { focusHouseholdId?
         <p>Nomor rumah memakai angka di bawah 100 dengan huruf opsional A sampai I. Status disita menghentikan tagihan mulai bulan berlakunya.</p>
       </div>
 
+      {!readOnly && (
       <div className="household-layout">
         <section className="panel" aria-labelledby="form-kavling-title">
           <h2 id="form-kavling-title">{editingId === null ? 'Tambah kavling' : 'Ubah kavling'}</h2>
@@ -272,6 +273,7 @@ export default function HouseholdsPage({ focusHouseholdId }: { focusHouseholdId?
           )}
         </section>
       </div>
+      )}
 
       {error && <p className="form-error" role="alert">{error}</p>}
       {message && <p className="form-success" role="status">{message}</p>}
@@ -316,6 +318,7 @@ export default function HouseholdsPage({ focusHouseholdId }: { focusHouseholdId?
                         ))}
                       </ol>
                     )}
+                    {!readOnly && (
                     <form className="status-form" onSubmit={(event) => void submitStatusChange(event, household)}>
                       <label>
                         Status baru
@@ -331,6 +334,7 @@ export default function HouseholdsPage({ focusHouseholdId }: { focusHouseholdId?
                       </label>
                       <button className="quiet-button" type="submit">Tambah status</button>
                     </form>
+                    )}
                   </div>
 
                   <div className="monthly-history" id={`monthly-history-${household.id}`}>
@@ -367,6 +371,7 @@ export default function HouseholdsPage({ focusHouseholdId }: { focusHouseholdId?
                     )}
                   </div>
 
+                  {!readOnly && (
                   <div className="button-row card-actions">
                     <button className="quiet-button" type="button" onClick={() => {
                       setForm(householdToForm(household));
@@ -375,6 +380,7 @@ export default function HouseholdsPage({ focusHouseholdId }: { focusHouseholdId?
                     }}>Ubah</button>
                     <button className="danger-button" type="button" onClick={() => void removeHousehold(household)}>Hapus</button>
                   </div>
+                  )}
                 </article>
               );
             })}

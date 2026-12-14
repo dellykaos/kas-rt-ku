@@ -94,7 +94,7 @@ const emptyCorrectionForm: CorrectionForm = {
   note: ''
 };
 
-export default function CashPage({ onOpenSettings, initialMonth }: { onOpenSettings: () => void; initialMonth?: string }) {
+export default function CashPage({ onOpenSettings, initialMonth, readOnly = false }: { onOpenSettings: () => void; initialMonth?: string; readOnly?: boolean }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [opening, setOpening] = useState<CashOpeningResponse | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -556,6 +556,7 @@ export default function CashPage({ onOpenSettings, initialMonth }: { onOpenSetti
               </section>
 
               <div className="cash-layout">
+                {!readOnly && (
                 <div className="cash-forms">
                   <section className="panel" aria-labelledby="cash-form-title">
                     <h2 id="cash-form-title">Catat transaksi</h2>
@@ -713,6 +714,7 @@ export default function CashPage({ onOpenSettings, initialMonth }: { onOpenSetti
                     </form>
                   </section>
                 </div>
+                )}
 
                 <section className="panel cash-list-panel" aria-labelledby="cash-list-title">
                   <h2 id="cash-list-title">Daftar transaksi {formatMonth(period)}</h2>

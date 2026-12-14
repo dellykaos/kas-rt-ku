@@ -47,6 +47,7 @@ export function createDatabase(dbPath = process.env.DB_PATH ?? './data/kas-rt.db
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');
   const db = drizzle(sqlite, { schema });
+  preflightUserMigration(sqlite);
   backupBeforeMigration(sqlite, dbPath, './drizzle');
   migrate(db, { migrationsFolder: './drizzle' });
   seed(db);
@@ -57,6 +58,27 @@ export function createDatabase(dbPath = process.env.DB_PATH ?? './data/kas-rt.db
   };
 }
 
+
+function preflightUserMigration(sqlite: Database.Database) {
+  const usersTable = sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+  if (!usersTable) {
+    return;
+  }
+  const columns = sqlite.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  if (columns.some((column) => column.name === 'display_name')) {
+    return;
+  }
+  const duplicates = sqlite.prepare(`
+    SELECT lower(username) AS normalized, count(*) AS count
+    FROM users
+    GROUP BY lower(username)
+    HAVING count(*) > 1
+  `).all() as Array<{ normalized: string; count: number }>;
+  if (duplicates.length > 0) {
+    const labels = duplicates.map((row) => row.normalized).join(', ');
+    throw new Error(`Migrasi users dibatalkan: username case-insensitive bertabrakan (${labels}). Perbaiki duplikat manual sebelum menjalankan aplikasi.`);
+  }
+}
 
 function backupBeforeMigration(sqlite: Database.Database, dbPath: string, migrationsFolder: string) {
   if (dbPath === ':memory:' || !existsSync(dbPath) || statSync(dbPath).size === 0) {
