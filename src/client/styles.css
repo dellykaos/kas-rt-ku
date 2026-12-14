@@ -4339,7 +4339,7 @@ fieldset,
 }
 
 .report-lapkeu .sheet {
-  width: 210mm;
+  width: min(210mm, 100%);
   min-height: 297mm;
   margin: 0 auto 16px;
   padding: 14mm 22mm 18mm;
