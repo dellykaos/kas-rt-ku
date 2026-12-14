@@ -14,6 +14,9 @@ export type MonthlyReportSettings = BillingSettings & {
   monthlyFeeSen: number;
   treasurerName: string;
   deputyName: string;
+  chairmanName: string;
+  reportKopLines: readonly string[];
+  reportTitleName: string;
 };
 
 export type MonthlyReportOpeningInput = {
@@ -73,6 +76,10 @@ export type MonthlyReportInput = {
   cashTransactions: readonly MonthlyReportCashTransactionInput[];
   expenseCategories: readonly MonthlyReportExpenseCategoryInput[];
   households: readonly MonthlyReportHouseholdInput[];
+  reportAssets: {
+    logoLeft: boolean;
+    logoRight: boolean;
+  };
   signature: {
     place: string;
     date: string;
@@ -175,6 +182,13 @@ export type MonthlyReportHouseholdStatus = {
   totalActiveArrearsAmountSen: number;
 };
 
+export type MonthlyReportBranding = {
+  kopLines: string[];
+  titleName: string;
+  hasLogoLeft: boolean;
+  hasLogoRight: boolean;
+};
+
 export type MonthlyReportCrossCheck = {
   openingTotalSen: number;
   signedIncomeSen: number;
@@ -186,7 +200,9 @@ export type MonthlyReportCrossCheck = {
 
 export type MonthlyReportReady = {
   status: 'ready';
+  branding: MonthlyReportBranding;
   month: string;
+  monthlyFeeSen: number;
   title: 'Laporan Kas Bulanan';
   period: {
     startDate: string;
@@ -199,6 +215,7 @@ export type MonthlyReportReady = {
   bca: MonthlyReportAccountSection;
   cash: MonthlyReportAccountSection;
   transfers: MonthlyReportTransferLine[];
+  transfersTotalSen: number;
   closingBalances: {
     accounts: MonthlyReportAccountAmount[];
     totalSen: number;
@@ -208,8 +225,10 @@ export type MonthlyReportReady = {
     date: string;
     treasurerName: string;
     deputyName: string;
+    chairmanName: string;
   };
   expenseDetails: MonthlyReportExpenseLine[];
+  expenseDetailsTotalSen: number;
   householdStatuses: MonthlyReportHouseholdStatus[];
   crossCheck: MonthlyReportCrossCheck;
 };
@@ -395,6 +414,8 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReportResu
     });
 
   expenseDetails.sort((left, right) => left.txDate.localeCompare(right.txDate) || left.id - right.id);
+  const transfersTotalSen = transfers.reduce((total, transfer) => addSen(total, transfer.amountSen), 0);
+  const expenseDetailsTotalSen = expenseDetails.reduce((total, expense) => addSen(total, expense.amountSen), 0);
 
   const openAccounts = ledger.accounts.map((account) => ({
     accountId: account.accountId,
@@ -417,7 +438,14 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReportResu
 
   return {
     status: 'ready',
+    branding: {
+      kopLines: input.settings.reportKopLines[0]?.trim() ? input.settings.reportKopLines.map((line) => line.trim()).filter(Boolean) : [],
+      titleName: input.settings.reportTitleName.trim(),
+      hasLogoLeft: input.reportAssets.logoLeft,
+      hasLogoRight: input.reportAssets.logoRight
+    },
     month: input.month,
+    monthlyFeeSen: input.settings.monthlyFeeSen,
     title: 'Laporan Kas Bulanan',
     period: { startDate, endDate },
     openingBalances: {
@@ -427,6 +455,7 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReportResu
     bca: sections.get('bca') ?? emptyAccountSection('bca'),
     cash: sections.get('cash') ?? emptyAccountSection('cash'),
     transfers,
+    transfersTotalSen,
     closingBalances: {
       accounts: closingAccounts,
       totalSen: ledger.totalClosingBalanceSen
@@ -435,9 +464,11 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReportResu
       place: input.signature.place,
       date: input.signature.date,
       treasurerName: input.settings.treasurerName,
-      deputyName: input.settings.deputyName
+      deputyName: input.settings.deputyName,
+      chairmanName: input.settings.chairmanName
     },
     expenseDetails,
+    expenseDetailsTotalSen,
     householdStatuses: householdStatuses(input, endDate),
     crossCheck: {
       openingTotalSen: ledger.totalOpeningBalanceSen,

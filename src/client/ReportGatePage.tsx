@@ -39,42 +39,6 @@ function money(amountSen: number) {
   return <span className={classes.join(' ')}>{formatRupiah(amountSen)}</span>;
 }
 
-function shortReportDate(date: string) {
-  const [, month, day] = date.split('-');
-  return `${day}/${month}`;
-}
-
-function reportDate(date: string) {
-  return (
-    <>
-      <span className="date-long">{formatReportDate(date)}</span>
-      <span className="date-short">{shortReportDate(date)}</span>
-    </>
-  );
-}
-
-function reportDash() {
-  return <span className="report-dash">—</span>;
-}
-
-function descInline(value: string) {
-  return value ? <span className="desc-inline">{value}</span> : null;
-}
-
-function descriptionWithCorrection(description: string, isReversal: boolean) {
-  return `${description}${isReversal ? ' (koreksi)' : ''}`;
-}
-
-function sectionHeading(id: string, sectionNumber: number, title: string) {
-  return (
-    <h2 id={id}>
-      <span className="report-section-number">{sectionNumber}.</span>
-      {' '}
-      {title}
-    </h2>
-  );
-}
-
 type ReportResultForRole = MonthlyReportResult | ViewerMonthlyReportReady;
 type ReportAccountForRole = MonthlyReportAccountSection | ViewerReportAccount;
 
@@ -251,322 +215,273 @@ export default function ReportGatePage({ onOpenSettings, initialMonth, role }: {
 }
 
 function MonthlyReportDocument({ report }: { report: ReportReadyForRole }) {
-  const householdHalf = Math.ceil(report.householdStatuses.length / 2);
+  const monthName = formatReportMonth(report.month);
+  const title = report.branding.titleName
+    ? `LAPORAN KAS WARGA ${report.branding.titleName.toUpperCase()}`
+    : 'LAPORAN KAS BULANAN';
 
   return (
-    <article className="report-document" aria-label={`Laporan Kas Bulanan ${formatReportMonth(report.month)}`}>
-      <section className="report-section report-title-section" aria-labelledby="report-section-1">
-        {sectionHeading('report-section-1', 1, 'Judul dan periode')}
-        <div className="report-document-title">
-          <p className="eyebrow">Kas RT</p>
-          <h2>{report.title}</h2>
-          <p>
-            Periode {formatReportDate(report.period.startDate)} sampai {formatReportDate(report.period.endDate)}
-            {' '}({formatReportMonth(report.month)})
-          </p>
-        </div>
-      </section>
-
-      <section className="report-section" aria-labelledby="report-section-2">
-        {sectionHeading('report-section-2', 2, 'Saldo awal')}
-        <AccountBalanceTable rows={report.openingBalances.accounts} totalSen={report.openingBalances.totalSen} totalLabel="Total saldo awal" />
-      </section>
-
-      <section className="report-section" aria-labelledby="report-section-3">
-        {sectionHeading('report-section-3', 3, 'Penerimaan rekening')}
-        <ReceiptsTable section={report.bca} />
-      </section>
-
-      <section className="report-section" aria-labelledby="report-section-4">
-        {sectionHeading('report-section-4', 4, 'Pengeluaran rekening')}
-        <ExpensesTable section={report.bca} />
-      </section>
-
-      <section className="report-section" aria-labelledby="report-section-5">
-        {sectionHeading('report-section-5', 5, 'Penerimaan dan pengeluaran Cash')}
-        <h3 className="report-subheading">Penerimaan Cash</h3>
-        <ReceiptsTable section={report.cash} />
-        <h3 className="report-subheading">Pengeluaran Cash</h3>
-        <ExpensesTable section={report.cash} />
-      </section>
-
-      <section className="report-section" aria-labelledby="report-section-6">
-        {sectionHeading('report-section-6', 6, 'Pindah dana')}
-        <div className="report-table-wrap">
-          <table className="report-table transfer-table">
-            <colgroup>
-              <col className="col-date" />
-              <col className="col-account" />
-              <col className="col-account col-desc" />
-              <col className="col-desc" />
-              <col className="col-amount" />
-            </colgroup>
-            <thead>
-              <tr><th>Tanggal</th><th>Dari</th><th className="col-desc">Ke</th><th className="col-desc">Keterangan</th><th className="numeric">Nominal</th></tr>
-            </thead>
-            <tbody>
-              {report.transfers.length === 0 && <tr className="report-empty-row"><td colSpan={5}>Tidak ada pindah dana pada periode ini.</td></tr>}
-              {report.transfers.map((transfer, index) => {
-                const description = 'description' in transfer ? transfer.description : transfer.label;
-                const fullDescription = descriptionWithCorrection(description, 'entryKind' in transfer && transfer.entryKind === 'reversal');
-                return (
-                  <tr key={`transfer-${transfer.txDate}-${index}`}>
-                    <td>{reportDate(transfer.txDate)}</td>
-                    <td>
-                      {transfer.fromLabel}
-                      <span className="to-inline"> → {transfer.toLabel}</span>
-                      {descInline(fullDescription)}
-                    </td>
-                    <td className="col-desc">{transfer.toLabel}</td>
-                    <td className="col-desc">{fullDescription}</td>
-                    <td className="numeric">{money(transfer.amountSen)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="report-section" aria-labelledby="report-section-7">
-        {sectionHeading('report-section-7', 7, 'Saldo akhir')}
-        <AccountBalanceTable rows={report.closingBalances.accounts} totalSen={report.closingBalances.totalSen} totalLabel="Sisa saldo" />
-        <p className="report-crosscheck">
-          Cek silang: saldo awal {money(report.crossCheck.openingTotalSen)} + penerimaan {money(report.crossCheck.signedIncomeSen)} − pengeluaran {money(report.crossCheck.signedExpenseSen)} = {money(report.crossCheck.expectedClosingTotalSen)}
-        </p>
-      </section>
-
-      <section className="report-section" aria-labelledby="report-section-8">
-        {sectionHeading('report-section-8', 8, 'Tanda tangan')}
-        <div className="signature-grid">
-          <div>
-            <h3>Tempat dan tanggal</h3>
-            <p className="signature-placedate"><span>{report.signature.place || '________________'}</span>, {formatReportDate(report.signature.date)}</p>
+    <article className="report-document report-lapkeu" aria-label={`Laporan Kas Bulanan ${monthName}`}>
+      <section className="sheet sheet-summary" aria-label="Lembar 1: ringkasan kas">
+        {report.branding.kopLines.length > 0 && <ReportKop branding={report.branding} />}
+        <div className="doc-body">
+          <div className="doc-title">
+            <h2>{title}</h2>
+            <p>Periode : {formatReportDate(report.period.startDate)} - {formatReportDate(report.period.endDate)}</p>
           </div>
-          {'treasurerName' in report.signature && (
-            <>
-              <div>
-                <h3>Bendahara</h3>
-                <div className="signature-space" aria-hidden="true" />
-                <p className={`signature-name ${report.signature.treasurerName ? 'is-filled' : 'is-empty'}`}>{report.signature.treasurerName || '________________'}</p>
-              </div>
-              <div>
-                <h3>Wakil Bendahara</h3>
-                <div className="signature-space" aria-hidden="true" />
-                <p className={`signature-name ${report.signature.deputyName ? 'is-filled' : 'is-empty'}`}>{report.signature.deputyName || '________________'}</p>
-              </div>
-            </>
-          )}
+          <AccountBalanceTable caption="Saldo Awal Periode" rows={report.openingBalances.accounts} totalSen={report.openingBalances.totalSen} totalLabel="Total Saldo Awal Periode" />
+          <ReceiptsTable caption="Penerimaan Rekening" section={report.bca} monthlyFeeSen={report.monthlyFeeSen} hideZero={false} />
+          <ExpensesTable caption="Pengeluaran Rekening" section={report.bca} />
+          <ReceiptsTable caption="Penerimaan Cash" section={report.cash} monthlyFeeSen={report.monthlyFeeSen} hideZero={true} />
+          <ExpensesTable caption="Pengeluaran Cash" section={report.cash} />
+          <TransfersTable report={report} />
+          <AccountBalanceTable caption="Saldo Akhir Periode" rows={report.closingBalances.accounts} totalSen={report.closingBalances.totalSen} totalLabel="Sisa Saldo" />
+          <p className="crosscheck screen-only">
+            Cek silang (hanya di layar): saldo awal {money(report.crossCheck.openingTotalSen)} + penerimaan {money(report.crossCheck.signedIncomeSen)} − pengeluaran {money(report.crossCheck.signedExpenseSen)} = {money(report.crossCheck.expectedClosingTotalSen)}
+          </p>
+          <SignatureBlock report={report} />
         </div>
       </section>
-
-      <section className="report-section" aria-labelledby="report-section-9">
-        {sectionHeading('report-section-9', 9, 'Detail pengeluaran')}
-        <div className="report-table-wrap">
-          <table className="report-table expense-detail-table">
-            <colgroup>
-              <col className="col-date" />
-              <col className="col-account9 col-desc" />
-              <col className="col-category9" />
-              <col className="col-desc" />
-              <col className="col-amount" />
-            </colgroup>
-            <thead>
-              <tr><th>Tanggal</th><th className="col-desc">Akun</th><th>Kategori</th><th className="col-desc">Keterangan</th><th className="numeric">Nominal</th></tr>
-            </thead>
-            <tbody>
-              {report.expenseDetails.length === 0 && <tr className="report-empty-row"><td colSpan={5}>Tidak ada pengeluaran pada periode ini.</td></tr>}
-              {report.expenseDetails.map((expense, index) => {
-                const description = 'description' in expense ? expense.description : expense.label;
-                const fullDescription = descriptionWithCorrection(description, 'entryKind' in expense && expense.entryKind === 'reversal');
-                const category = 'categoryName' in expense ? expense.categoryName : expense.label;
-                return (
-                  <tr key={`expense-${expense.txDate}-${index}`}>
-                    <td>{reportDate(expense.txDate)}</td>
-                    <td className="col-desc">{expense.accountLabel}</td>
-                    <td>{category}{descInline(`${fullDescription} · ${expense.accountLabel}`)}</td>
-                    <td className="col-desc">{fullDescription}</td>
-                    <td className="numeric">{money(expense.amountSen)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+      <section className="sheet sheet-detail" aria-label="Lembar 2: detail pengeluaran">
+        <div className="doc-body narrow">
+          <ExpenseDetailTable report={report} />
         </div>
       </section>
-
-      <section className="report-section" aria-labelledby="report-section-10">
-        {sectionHeading('report-section-10', 10, 'Informasi iuran per kavling')}
-        <div className="report-screen-only household-status-screen">
-          <HouseholdStatusTable rows={report.householdStatuses.slice(0, householdHalf)} />
-          <HouseholdStatusTable rows={report.householdStatuses.slice(householdHalf)} />
-        </div>
-        <div className="report-print-only">
-          <HouseholdStatusTable rows={report.householdStatuses} />
+      <section className="sheet sheet-households" aria-label="Lembar 3: informasi iuran per kavling">
+        <div className="doc-body narrow">
+          <HouseholdStatusTable rows={report.householdStatuses} monthLabel={monthName} />
         </div>
       </section>
     </article>
   );
 }
 
-function AccountBalanceTable({ rows, totalSen, totalLabel }: {
+function ReportKop({ branding }: { branding: ReportReadyForRole['branding'] }) {
+  return (
+    <header className={`kop ${branding.hasLogoLeft ? 'has-left' : ''} ${branding.hasLogoRight ? 'has-right' : ''}`}>
+      {branding.hasLogoLeft && <span className="kop-logo kop-logo-left"><img src="/api/settings/report-logo/left" alt="" /></span>}
+      <p className="kop-text">{branding.kopLines.map((line) => <span key={line}>{line}</span>)}</p>
+      {branding.hasLogoRight && <span className="kop-logo kop-logo-right"><img src="/api/settings/report-logo/right" alt="" /></span>}
+    </header>
+  );
+}
+
+function correctionText(description: string, reversal: boolean) {
+  return `${description}${reversal ? ' (koreksi)' : ''}`;
+}
+
+function lineText(line: { label: string } | { label: string; description: string }) {
+  return 'description' in line && line.description ? line.description : line.label;
+}
+
+function isReversalLine(line: object) {
+  return 'entryKind' in line && line.entryKind === 'reversal';
+}
+
+function dayMonth(date: string) {
+  const [, month, day] = date.split('-');
+  return `${Number(day)}/${Number(month)}`;
+}
+
+function detailDate(date: string) {
+  const [year, month, day] = date.split('-');
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  return `${Number(day)}-${monthNames[Number(month) - 1]}-${year.slice(2)}`;
+}
+
+function AccountBalanceTable({ caption, rows, totalSen, totalLabel }: {
+  caption: string;
   rows: MonthlyReportReady['openingBalances']['accounts'];
   totalSen: number;
   totalLabel: string;
 }) {
   return (
-    <div className="report-table-wrap">
-      <table className="report-table compact-table">
-        <colgroup>
-          <col />
-          <col className="col-amount" />
-        </colgroup>
-        <thead>
-          <tr><th>Akun</th><th className="numeric">Nominal</th></tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.accountId}><th scope="row">{row.label}</th><td className="numeric">{money(row.amountSen)}</td></tr>
-          ))}
-          <tr className="report-total-row"><th scope="row">{totalLabel}</th><td className="numeric">{money(totalSen)}</td></tr>
-        </tbody>
-      </table>
-    </div>
+    <table className="lap">
+      <caption>{caption}</caption>
+      <thead><tr><th scope="col" className="no left">No</th><th scope="col" className="left">Akun</th><th scope="col" className="amt left">Jumlah</th></tr></thead>
+      <tbody>
+        {rows.map((row, index) => (
+          <tr key={row.accountId}><td className="no right">{index + 1}</td><td>{row.label}</td><td className="amt">{money(row.amountSen)}</td></tr>
+        ))}
+        <tr className="total"><th scope="row" colSpan={2}>{totalLabel}</th><td className="amt">{money(totalSen)}</td></tr>
+      </tbody>
+    </table>
   );
 }
 
-function ReceiptsTable({ section }: { section: ReportAccountForRole }) {
-  const rows: Array<{ key: string; date: string; label: string; description: string; amountSen: number }> = [
-    { key: 'dues', date: '', label: 'Iuran warga', description: 'Alokasi bulan berjalan', amountSen: section.receipts.duesSen },
-    { key: 'additional', date: '', label: 'Penambahan iuran', description: 'Tunggakan atau bulan berikutnya', amountSen: section.receipts.additionalDuesSen },
-    { key: 'unique', date: '', label: 'Kode unik transfer', description: 'Selisih nominal transfer aktual', amountSen: section.receipts.uniqueCodeSen },
-    ...section.receipts.paymentCorrections.map((correction, index) => ({
-      key: `payment-correction-${index}`,
-      date: correction.paidOn,
-      label: correction.label,
-      description: 'paymentId' in correction ? `Payment #${correction.paymentId}` : '',
-      amountSen: correction.amountSen
-    })),
-    ...section.receipts.otherIncome.map((income, index) => ({
-      key: `income-${index}`,
-      date: income.txDate,
-      label: income.label,
-      description: 'description' in income ? income.description : '',
-      amountSen: income.amountSen
-    }))
-  ];
+function ReceiptsTable({ caption, section, monthlyFeeSen, hideZero }: {
+  caption: string;
+  section: ReportAccountForRole;
+  monthlyFeeSen: number;
+  hideZero: boolean;
+}) {
+  const duesCount = monthlyFeeSen > 0 && section.receipts.duesSen % monthlyFeeSen === 0
+    ? section.receipts.duesSen / monthlyFeeSen
+    : null;
+  const duesRows = [
+    { key: 'dues', text: duesCount === null ? 'Iuran warga' : `Iuran warga (${formatRupiah(monthlyFeeSen)} x ${duesCount})`, amountSen: section.receipts.duesSen },
+    { key: 'additional', text: 'Penambahan iuran (bayar lebih dari 1 bulan)', amountSen: section.receipts.additionalDuesSen },
+    { key: 'unique', text: 'Kode unik transfer', amountSen: section.receipts.uniqueCodeSen }
+  ].filter((row) => !hideZero || row.amountSen !== 0);
+  const groups: Array<{ no: number; rows: Array<{ key: string; text: string; amountSen: number }> }> = [];
+  if (duesRows.length > 0) {
+    groups.push({ no: 1, rows: duesRows });
+  }
+  section.receipts.otherIncome.forEach((income, index) => {
+    groups.push({
+      no: groups.length + 1,
+      rows: [{ key: `income-${index}`, text: correctionText(lineText(income), isReversalLine(income)), amountSen: income.amountSen }]
+    });
+  });
+  section.receipts.paymentCorrections.forEach((correction, index) => {
+    groups.push({
+      no: groups.length + 1,
+      rows: [{ key: `correction-${index}`, text: lineText(correction), amountSen: correction.amountSen }]
+    });
+  });
 
   return (
-    <div className="report-table-wrap">
-      <table className="report-table">
-        <colgroup>
-          <col className="col-date" />
-          <col className="col-kind" />
-          <col className="col-desc" />
-          <col className="col-amount" />
-        </colgroup>
-        <thead>
-          <tr><th>Tanggal</th><th>Jenis</th><th className="col-desc">Keterangan</th><th className="numeric">Nominal</th></tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.key}>
-              <td>{row.date ? reportDate(row.date) : reportDash()}</td>
-              <th scope="row">{row.label}{descInline(row.description)}</th>
-              <td className="col-desc">{row.description}</td>
-              <td className="numeric">{money(row.amountSen)}</td>
-            </tr>
-          ))}
-          <tr className="report-total-row">
-            <td>{reportDash()}</td>
-            <th scope="row">Total penerimaan{descInline(section.label)}</th>
-            <td className="col-desc">{section.label}</td>
-            <td className="numeric">{money(section.receipts.totalSen)}</td>
+    <table className="lap">
+      <caption>{caption}</caption>
+      <thead><tr><th scope="col" className="no">No</th><th scope="col">Keterangan</th><th scope="col" className="amt">Jumlah</th></tr></thead>
+      <tbody>
+        {groups.length === 0 && <tr className="empty"><td className="no" /><td colSpan={2}>Tidak ada penerimaan pada periode ini.</td></tr>}
+        {groups.map((group) => group.rows.map((row, index) => (
+          <tr key={row.key}>
+            <td className="no">{index === 0 ? group.no : ''}</td>
+            <td>{row.text}</td>
+            <td className="amt">{money(row.amountSen)}</td>
           </tr>
-        </tbody>
-      </table>
-    </div>
+        )))}
+        <tr className="total"><th scope="row" colSpan={2}>Total {caption}</th><td className="amt">{money(section.receipts.totalSen)}</td></tr>
+      </tbody>
+    </table>
   );
 }
 
-function ExpensesTable({ section }: { section: ReportAccountForRole }) {
+function ExpensesTable({ caption, section }: { caption: string; section: ReportAccountForRole }) {
   return (
-    <div className="report-table-wrap">
-      <table className="report-table">
-        <colgroup>
-          <col className="col-date" />
-          <col className="col-kind" />
-          <col className="col-desc" />
-          <col className="col-amount" />
-        </colgroup>
-        <thead>
-          <tr><th>Tanggal</th><th>Kategori</th><th className="col-desc">Keterangan</th><th className="numeric">Nominal</th></tr>
-        </thead>
-        <tbody>
-          {section.expenses.byCategory.length === 0 && <tr className="report-empty-row"><td colSpan={4}>Tidak ada pengeluaran pada periode ini.</td></tr>}
-          {section.expenses.byCategory.map((category) => (
-            <Fragment key={category.categoryName}>
-              <tr className="report-category-row">
-                <th colSpan={3} scope="rowgroup">{category.categoryName}</th>
-                <td className="numeric">{money(category.totalSen)}</td>
+    <table className="lap">
+      <caption>{caption}</caption>
+      <thead><tr><th scope="col" className="no">No</th><th scope="col">Keterangan</th><th scope="col" className="amt">Jumlah</th></tr></thead>
+      <tbody>
+        {section.expenses.byCategory.length === 0 && <tr className="empty"><td className="no" /><td colSpan={2}>Tidak ada pengeluaran pada periode ini.</td></tr>}
+        {section.expenses.byCategory.map((category, categoryIndex) => {
+          if (category.items.length === 1) {
+            const item = category.items[0];
+            return (
+              <tr className="group" key={category.categoryName}>
+                <td className="no">{categoryIndex + 1}</td>
+                <th scope="row">{category.categoryName}</th>
+                <td className="amt">{money(item.amountSen)}</td>
               </tr>
-              {category.items.map((item, index) => {
-                const description = 'description' in item ? item.description : item.label;
-                const fullDescription = descriptionWithCorrection(description, 'entryKind' in item && item.entryKind === 'reversal');
+            );
+          }
+          return (
+            <Fragment key={category.categoryName}>
+              <tr className="group">
+                <td className="no">{categoryIndex + 1}</td>
+                <th scope="rowgroup">{category.categoryName}</th>
+                <td className="amt" />
+              </tr>
+              {category.items.map((item, itemIndex) => {
+                const description = lineText(item) || category.categoryName;
                 return (
-                  <tr key={`${category.categoryName}-${item.txDate}-${index}`}>
-                    <td>{reportDate(item.txDate)}</td>
-                    <td>
-                      <span className="report-cat-name">{'categoryName' in item ? item.categoryName : category.categoryName}</span>
-                      {descInline(fullDescription)}
-                    </td>
-                    <td className="col-desc">{fullDescription}</td>
-                    <td className="numeric">{money(item.amountSen)}</td>
+                  <tr key={`${category.categoryName}-${item.txDate}-${itemIndex}`}>
+                    <td className="no" />
+                    <td>{dayMonth(item.txDate)} - {correctionText(description, isReversalLine(item))}</td>
+                    <td className="amt">{money(item.amountSen)}</td>
                   </tr>
                 );
               })}
             </Fragment>
-          ))}
-          <tr className="report-total-row">
-            <td>{reportDash()}</td>
-            <th scope="row">Total pengeluaran{descInline(section.label)}</th>
-            <td className="col-desc">{section.label}</td>
-            <td className="numeric">{money(section.expenses.totalSen)}</td>
-          </tr>
-        </tbody>
-      </table>
+          );
+        })}
+        <tr className="total"><th scope="row" colSpan={2}>Total {caption}</th><td className="amt">{money(section.expenses.totalSen)}</td></tr>
+      </tbody>
+    </table>
+  );
+}
+
+function TransfersTable({ report }: { report: ReportReadyForRole }) {
+  return (
+    <table className="lap">
+      <caption>Pemindahan Dana</caption>
+      <thead><tr><th scope="col" className="no">No</th><th scope="col">Keterangan</th><th scope="col" className="amt">Jumlah</th></tr></thead>
+      <tbody>
+        {report.transfers.length === 0 && <tr className="empty"><td className="no" /><td colSpan={2}>Tidak ada pemindahan dana pada periode ini.</td></tr>}
+        {report.transfers.map((transfer, index) => {
+          const description = 'description' in transfer && transfer.description ? transfer.description : ('label' in transfer ? transfer.label : 'Pemindahan dana');
+          return (
+            <tr key={`${transfer.txDate}-${index}`}>
+              <td className="no">{index + 1}</td>
+              <td>{dayMonth(transfer.txDate)} - {correctionText(description, isReversalLine(transfer))} ({transfer.fromLabel} → {transfer.toLabel})</td>
+              <td className="amt">{money(transfer.amountSen)}</td>
+            </tr>
+          );
+        })}
+        <tr className="total"><th scope="row" colSpan={2}>Total Pemindahan Dana</th><td className="amt">{money(report.transfersTotalSen)}</td></tr>
+      </tbody>
+    </table>
+  );
+}
+
+function SignatureBlock({ report }: { report: ReportReadyForRole }) {
+  const signature = report.signature as { treasurerName?: string; deputyName?: string; chairmanName?: string; place: string; date: string };
+  const showNames = 'treasurerName' in report.signature;
+  const nameOrBlank = (name: string | undefined) => name || '(____________________)';
+  return (
+    <div className="sign">
+      <p className="sign-place">{signature.place || '________________'}, {formatReportDate(signature.date)}</p>
+      {showNames && (
+        <>
+          <div className="sign-row">
+            <div><p>Bendahara</p><span aria-hidden="true" /><p>{nameOrBlank(signature.treasurerName)}</p></div>
+            <div><p>Wakil Bendahara</p><span aria-hidden="true" /><p>{nameOrBlank(signature.deputyName)}</p></div>
+          </div>
+          <div className="sign-chair"><p>Menyetujui,<br />Ketua RT</p><span aria-hidden="true" /><p>{nameOrBlank(signature.chairmanName)}</p></div>
+        </>
+      )}
     </div>
   );
 }
 
-function HouseholdStatusTable({ rows }: { rows: ReportReadyForRole['householdStatuses'] }) {
+function ExpenseDetailTable({ report }: { report: ReportReadyForRole }) {
+  const rows = report.expenseDetails;
   return (
-    <div className="report-table-wrap">
-      <table className="report-table household-status-table">
-        <colgroup>
-          <col className="col-kavling" />
-          <col className="col-status" />
-          <col className="col-months" />
-          <col className="col-amount household-amount" />
-        </colgroup>
-        <thead>
-          <tr><th>Kavling</th><th>Status</th><th className="numeric">Sisa tunggakan</th><th className="numeric">Tunggakan aktif</th></tr>
-        </thead>
-        <tbody>
-          {rows.length === 0 && <tr className="report-empty-row"><td colSpan={4}>Belum ada data kavling.</td></tr>}
-          {rows.map((household) => {
-            const hasArrears = household.remainingArrearsMonths > 0;
-            return (
-              <tr key={household.label}>
-                <th scope="row">{household.label}</th>
-                <td>{household.status}</td>
-                <td className={`numeric ${hasArrears ? 'arrears-warning' : 'zero-amount'}`}>{household.remainingArrearsMonths} bulan</td>
-                <td className={`numeric ${hasArrears ? 'arrears-warning' : ''}`}>{money(household.totalActiveArrearsAmountSen)}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <table className="lap detail long">
+      <caption>Detail Pengeluaran</caption>
+      <thead><tr><th scope="col" className="date">Tanggal</th><th scope="col">Keterangan</th><th scope="col" className="amt">Jumlah</th></tr></thead>
+      <tbody>
+        {rows.length === 0 && <tr className="empty"><td className="date" /><td colSpan={2}>Tidak ada pengeluaran pada periode ini.</td></tr>}
+        {rows.map((expense, index) => (
+          <tr key={`${expense.txDate}-${index}`}>
+            <td className="date">{detailDate(expense.txDate)}</td>
+            <td>{correctionText(lineText(expense), isReversalLine(expense))}</td>
+            <td className="amt">{money(expense.amountSen)}</td>
+          </tr>
+        ))}
+        <tr className="total"><th scope="row" colSpan={2}>Total Pengeluaran</th><td className="amt">{money(report.expenseDetailsTotalSen)}</td></tr>
+      </tbody>
+    </table>
+  );
+}
+
+function HouseholdStatusTable({ rows, monthLabel }: { rows: ReportReadyForRole['householdStatuses']; monthLabel: string }) {
+  return (
+    <table className="lap iuran long">
+      <caption>Informasi Iuran Bulanan</caption>
+      <thead><tr><th scope="col" className="kav">Kavling</th><th scope="col">{monthLabel.split(' ')[0]}</th><th scope="col">Sisa iuran s.d.<br />{monthLabel} (bulan)</th></tr></thead>
+      <tbody>
+        {rows.length === 0 && <tr className="empty"><td colSpan={3}>Belum ada data kavling.</td></tr>}
+        {rows.map((household) => (
+          <tr key={household.label}>
+            <th scope="row">{household.label}</th>
+            <td className={`status-${household.status === 'Sita bank' ? 'sita' : household.status.toLowerCase()}`}>{household.status}</td>
+            <td className={household.remainingArrearsMonths > 0 ? 'n-due' : 'n-zero'}>{household.remainingArrearsMonths}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

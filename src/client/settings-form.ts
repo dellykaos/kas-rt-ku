@@ -24,6 +24,12 @@ export function settingsPayloadFromForm(form: SettingsFormValues): SettingsPaylo
       bca_account_name: form.bca_account_name ?? '',
       treasurer_name: form.treasurer_name ?? '',
       deputy_name: form.deputy_name ?? '',
+      ketua_rt_name: form.ketua_rt_name ?? '',
+      report_kop_line_1: form.report_kop_line_1 ?? '',
+      report_kop_line_2: form.report_kop_line_2 ?? '',
+      report_kop_line_3: form.report_kop_line_3 ?? '',
+      report_kop_line_4: form.report_kop_line_4 ?? '',
+      report_title_name: form.report_title_name ?? '',
       wa_reminder_template: form.wa_reminder_template ?? ''
     }
   };
@@ -39,6 +45,12 @@ export function settingsToForm(settings: Settings): SettingsFormValues {
     bca_account_name: settings.bca_account_name,
     treasurer_name: settings.treasurer_name,
     deputy_name: settings.deputy_name,
+    ketua_rt_name: settings.ketua_rt_name,
+    report_kop_line_1: settings.report_kop_line_1,
+    report_kop_line_2: settings.report_kop_line_2,
+    report_kop_line_3: settings.report_kop_line_3,
+    report_kop_line_4: settings.report_kop_line_4,
+    report_title_name: settings.report_title_name,
     wa_reminder_template: settings.wa_reminder_template
   };
 }

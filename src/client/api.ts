@@ -222,6 +222,12 @@ export type Settings = {
   bca_account_name: string;
   treasurer_name: string;
   deputy_name: string;
+  ketua_rt_name: string;
+  report_kop_line_1: string;
+  report_kop_line_2: string;
+  report_kop_line_3: string;
+  report_kop_line_4: string;
+  report_title_name: string;
   wa_reminder_template: string;
 };
 
@@ -387,4 +393,42 @@ export async function uploadCashTransactionReceipt(transactionId: number, receip
     throw new ApiError(response.status, message);
   }
   return body as CashTransactionEntry;
+}
+
+export async function uploadReportLogo(side: 'left' | 'right', logo: File): Promise<void> {
+  const formData = new FormData();
+  formData.append('logo', logo, logo.name || `logo-${side}`);
+  const response = await fetch(`/api/settings/report-logo/${side}`, {
+    method: 'PUT',
+    body: formData
+  });
+  const body: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
+      ? body.error
+      : 'Logo tidak dapat disimpan.';
+    throw new ApiError(response.status, message);
+  }
+}
+
+export async function deleteReportLogo(side: 'left' | 'right'): Promise<void> {
+  const response = await fetch(`/api/settings/report-logo/${side}`, { method: 'DELETE' });
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => ({}));
+    const message = body && typeof body === 'object' && 'error' in body && typeof body.error === 'string'
+      ? body.error
+      : 'Logo tidak dapat dihapus.';
+    throw new ApiError(response.status, message);
+  }
+}
+
+export async function fetchReportLogo(side: 'left' | 'right'): Promise<string | null> {
+  const response = await fetch(`/api/settings/report-logo/${side}`);
+  if (response.status === 404) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, 'Logo tidak dapat dimuat.');
+  }
+  return URL.createObjectURL(await response.blob());
 }

@@ -1,6 +1,6 @@
 import { asc } from 'drizzle-orm';
 import type { AppDatabase } from './db/index.js';
-import { accounts, cashTransactions, expenseCategories, households, householdStatusChanges, paymentAllocations, payments } from './db/schema.js';
+import { accounts, cashTransactions, expenseCategories, households, householdStatusChanges, paymentAllocations, payments, reportAssets } from './db/schema.js';
 import { buildMonthlyReport, type MonthlyReportInput, type MonthlyReportResult, type MonthlyReportSettings } from '../shared/monthly-report.js';
 import { readCashOpening } from './cash-book.js';
 
@@ -92,6 +92,10 @@ export function buildMonthlyReportFromDb(
       id: expenseCategories.id,
       name: expenseCategories.name
     }).from(expenseCategories).orderBy(asc(expenseCategories.id)).all(),
+    reportAssets: {
+      logoLeft: db.select({ slot: reportAssets.slot }).from(reportAssets).all().some((row) => row.slot === 'logo_left'),
+      logoRight: db.select({ slot: reportAssets.slot }).from(reportAssets).all().some((row) => row.slot === 'logo_right')
+    },
     households: householdRows.map((household) => ({
       ...household,
       statusChanges: (statusesByHousehold.get(household.id) ?? []).map((status) => ({

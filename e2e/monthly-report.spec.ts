@@ -11,13 +11,22 @@ async function openReportPage(page: Page) {
   await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Laporan', exact: true }).click();
 }
 
+async function openSettingsPage(page: Page) {
+  await page.getByRole('button', { name: 'Lainnya', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Pengaturan', exact: true }).click();
+}
+
 async function seedReportData(context: BrowserContext) {
   const settings = await context.request.put(`${baseUrl}/api/settings`, {
     data: {
       bca_account_no: 'SENTINEL_NO_REKENING_FIKTIF',
       bca_account_name: 'SENTINEL_NAMA_PEMILIK_REKENING_FIKTIF',
       treasurer_name: 'Bendahara Fiktif',
-      deputy_name: 'Wakil Fiktif'
+      deputy_name: 'Wakil Fiktif',
+      ketua_rt_name: 'Ketua Fiktif',
+      report_kop_line_1: 'Rukun Tetangga Fiktif',
+      report_kop_line_2: 'Perumahan Fiktif',
+      report_title_name: 'Perumahan Fiktif'
     }
   });
   expect(settings.ok(), await settings.text()).toBeTruthy();
@@ -198,6 +207,31 @@ async function seedNarrowReversalData(context: BrowserContext) {
   return { month };
 }
 
+
+test('pengaturan kop dan logo tersimpan lalu tampil di laporan', async ({ page, context }) => {
+  await authenticate(page);
+  await seedReportData(context);
+  const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+  await openSettingsPage(page);
+  await page.locator('#ketua_rt_name').fill('Ketua Fiktif');
+  await page.locator('#report_kop_line_1').fill('Rukun Tetangga Fiktif');
+  await page.locator('#report_kop_line_2').fill('Perumahan Fiktif');
+  await page.locator('#report_title_name').fill('Perumahan Fiktif');
+  await page.getByLabel('Pilih logo kiri').setInputFiles({ name: 'logo-kiri.png', mimeType: 'image/png', buffer: pngBytes });
+  await page.getByLabel('Pilih logo kanan').setInputFiles({ name: 'logo-kanan.png', mimeType: 'image/png', buffer: pngBytes });
+  await expect(page.locator('.kop-preview')).toContainText('Rukun Tetangga Fiktif');
+  await page.getByRole('button', { name: 'Simpan pengaturan', exact: true }).click();
+  await expect(page.getByText('Pengaturan tersimpan.')).toBeVisible();
+
+  await openReportPage(page);
+  await page.locator('#report-month').fill('2026-01');
+  await expect(page.getByRole('heading', { name: 'LAPORAN KAS WARGA PERUMAHAN FIKTIF' })).toBeVisible();
+  await expect(page.locator('.kop')).toContainText('Rukun Tetangga Fiktif');
+  await expect(page.locator('.kop-logo img')).toHaveCount(2);
+  await expect(page.locator('.sign')).toContainText('Ketua Fiktif');
+});
+
 test('laporan 10 bagian menjaga privasi, menyalin ringkasan WA, dan dapat dirender sebagai PDF A4', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await authenticate(page);
@@ -206,24 +240,26 @@ test('laporan 10 bagian menjaga privasi, menyalin ringkasan WA, dan dapat dirend
   await openReportPage(page);
   await expect(page.getByRole('heading', { name: 'Laporan kas bulanan', exact: true })).toBeVisible();
   await page.locator('#report-month').fill('2026-01');
-  await expect(page.getByRole('heading', { name: '1. Judul dan periode' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'LAPORAN KAS WARGA PERUMAHAN FIKTIF' })).toBeVisible();
 
   await page.locator('#report-place').fill('Kota Fiktif');
-  await expect(page.getByText('Kota Fiktif', { exact: true })).toBeVisible();
+  await expect(page.locator('.sign-place')).toContainText('Kota Fiktif');
 
-  for (const heading of [
-    '2. Saldo awal',
-    '3. Penerimaan rekening',
-    '4. Pengeluaran rekening',
-    '5. Penerimaan dan pengeluaran Cash',
-    '6. Pindah dana',
-    '7. Saldo akhir',
-    '8. Tanda tangan',
-    '9. Detail pengeluaran',
-    '10. Informasi iuran per kavling'
+  for (const caption of [
+    'Saldo Awal Periode',
+    'Penerimaan Rekening',
+    'Pengeluaran Rekening',
+    'Penerimaan Cash',
+    'Pengeluaran Cash',
+    'Pemindahan Dana',
+    'Saldo Akhir Periode',
+    'Detail Pengeluaran',
+    'Informasi Iuran Bulanan'
   ]) {
-    await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+    await expect(page.locator('caption', { hasText: caption })).toBeVisible();
   }
+  await expect(page.locator('.kop')).toContainText('Rukun Tetangga Fiktif');
+  await expect(page.locator('.sign')).toContainText('Ketua Fiktif');
 
   const bodyText = await page.locator('body').innerText();
   expect(bodyText).not.toContain('SENTINEL_NAMA_KK_FIKTIF');
@@ -247,7 +283,9 @@ test('laporan 10 bagian menjaga privasi, menyalin ringkasan WA, dan dapat dirend
   expect(clipboard).not.toContain('SENTINEL_NAMA_PEMILIK_REKENING_FIKTIF');
 
   await page.screenshot({ path: 'test-results/monthly-report-mobile.png', fullPage: true });
+  await page.emulateMedia({ media: 'print' });
   const pdf = await page.pdf({ format: 'A4', printBackground: true, path: 'test-results/monthly-report-a4.pdf' });
+  await page.emulateMedia({ media: 'screen' });
   expect(pdf.byteLength).toBeGreaterThan(10_000);
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -261,26 +299,21 @@ test('lembar sempit menampilkan penanda koreksi dan kolom pindah dana yang terba
 
   await openReportPage(page);
   await page.locator('#report-month').fill(month);
-  await expect(page.getByRole('heading', { name: '1. Judul dan periode' })).toBeVisible();
+  await expect(page.locator('caption', { hasText: 'Saldo Awal Periode' })).toBeVisible();
 
-  const expenseCorrection = page.locator('.desc-inline', { hasText: 'Beli lampu fiktif (koreksi)' });
-  await expect(expenseCorrection).toHaveCount(2);
-  await expect(expenseCorrection.first()).toBeVisible();
+  const expenseCorrection = page.getByText('Beli lampu fiktif (koreksi)', { exact: false }).first();
+  await expect(expenseCorrection).toBeVisible();
 
-  const transferCorrection = page.locator('.desc-inline', { hasText: 'Pindah fiktif (koreksi)' });
-  await expect(transferCorrection).toHaveCount(1);
-  await expect(transferCorrection.first()).toBeVisible();
-
-  const transferSection = page.locator('section[aria-labelledby="report-section-6"]');
-  const reversalRow = transferSection.locator('tbody tr', { hasText: 'Pindah fiktif (koreksi)' }).first();
-  const fromWidth = await reversalRow.locator('td').nth(1).evaluate((cell) => cell.getBoundingClientRect().width);
-  expect(fromWidth).toBeGreaterThan(90);
+  const transferCaption = page.locator('caption', { hasText: 'Pemindahan Dana' });
+  const transferTable = page.locator('table.lap', { has: transferCaption });
+  const reversalRow = transferTable.locator('tbody tr', { hasText: 'Pindah fiktif (koreksi)' }).first();
+  await expect(reversalRow).toBeVisible();
+  const descriptionWidth = await reversalRow.locator('td').nth(1).evaluate((cell) => cell.getBoundingClientRect().width);
+  expect(descriptionWidth).toBeGreaterThan(90);
 
   await page.setViewportSize({ width: 320, height: 844 });
-  const narrowDateWidth = await reversalRow.locator('td').first().evaluate((cell) => cell.getBoundingClientRect().width);
-  const narrowFromWidth = await reversalRow.locator('td').nth(1).evaluate((cell) => cell.getBoundingClientRect().width);
-  expect(narrowDateWidth).toBeGreaterThanOrEqual(64);
-  expect(narrowFromWidth).toBeGreaterThan(70);
+  const narrowDescriptionWidth = await reversalRow.locator('td').nth(1).evaluate((cell) => cell.getBoundingClientRect().width);
+  expect(narrowDescriptionWidth).toBeGreaterThan(70);
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
@@ -340,7 +373,7 @@ test('state laporan diblokir tanpa angka palsu dan error dapat dicoba ulang lewa
   await retry.focus();
   await expect(retry).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: '1. Judul dan periode' })).toBeVisible();
+  await expect(page.locator('caption', { hasText: 'Saldo Awal Periode' })).toBeVisible();
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);

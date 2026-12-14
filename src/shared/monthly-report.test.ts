@@ -15,7 +15,10 @@ const settings = {
   dueDay: 5,
   monthlyFeeSen,
   treasurerName: 'Bendahara Fiktif',
-  deputyName: 'Wakil Fiktif'
+  deputyName: 'Wakil Fiktif',
+  chairmanName: 'Ketua Fiktif',
+  reportKopLines: [],
+  reportTitleName: ''
 };
 
 const signature = {
@@ -72,6 +75,7 @@ function input(overrides: Partial<MonthlyReportInput> = {}): MonthlyReportInput 
       { id: 4, name: 'Lain-lain' },
       { id: 5, name: 'Koreksi saldo' }
     ],
+    reportAssets: { logoLeft: false, logoRight: false },
     households: [],
     signature,
     ...overrides
@@ -161,7 +165,8 @@ describe('buildMonthlyReport', () => {
       place: 'Kota Fiktif',
       date: '2026-01-24',
       treasurerName: 'Bendahara Fiktif',
-      deputyName: 'Wakil Fiktif'
+      deputyName: 'Wakil Fiktif',
+      chairmanName: 'Ketua Fiktif'
     });
     expect(report.expenseDetails.map((row) => row.id)).toEqual([2, 3, 5]);
     expect(report.householdStatuses).toEqual([]);
