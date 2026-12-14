@@ -42,6 +42,7 @@ export default function HouseholdsPage({ focusHouseholdId, readOnly = false }: {
   const [importResult, setImportResult] = useState<HouseholdImportResult | null>(null);
   const [monthlyHistory, setMonthlyHistory] = useState<Record<number, MonthlyHistoryState>>({});
   const [openHistoryId, setOpenHistoryId] = useState<number | null>(null);
+  const [openStatusId, setOpenStatusId] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
@@ -97,6 +98,10 @@ export default function HouseholdsPage({ focusHouseholdId, readOnly = false }: {
         }
       }));
     }
+  }
+
+  function toggleStatusForm(household: Household) {
+    setOpenStatusId((current) => current === household.id ? null : household.id);
   }
 
   async function submitHousehold(event: FormEvent<HTMLFormElement>) {
@@ -168,6 +173,7 @@ export default function HouseholdsPage({ focusHouseholdId, readOnly = false }: {
       });
       setMessage(`Status kavling ${household.label} tersimpan.`);
       await loadHouseholds();
+      setOpenStatusId((current) => current === household.id ? null : current);
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Perubahan status tidak dapat disimpan.');
     }
@@ -302,24 +308,91 @@ export default function HouseholdsPage({ focusHouseholdId, readOnly = false }: {
                     </div>
                     <span className={`status-pill status-${activeStatus}`}>{statusLabels[activeStatus]}</span>
                   </header>
-                  <dl className="household-facts">
-                    <div><dt>Nama</dt><dd>{household.head_name}</dd></div>
-                    <div><dt>WA</dt><dd>{household.wa_phone ?? '—'}</dd></div>
-                    <div><dt>Mulai iuran</dt><dd>{household.billing_start_month}</dd></div>
-                    <div><dt>Tunggakan awal</dt><dd>{household.opening_arrears_months} bulan</dd></div>
-                  </dl>
+                  <div className="household-body">
+                    <dl className="household-facts">
+                      <div className="fact-name"><dt>Nama</dt><dd>{household.head_name}</dd></div>
+                      <div><dt>WA</dt><dd>{household.wa_phone ?? '—'}</dd></div>
+                      <div><dt>Mulai iuran</dt><dd>{household.billing_start_month}</dd></div>
+                      <div><dt>Tunggakan awal</dt><dd>{household.opening_arrears_months} bulan</dd></div>
+                    </dl>
 
-                  <div className="status-history">
-                    <h3>Riwayat status</h3>
-                    {household.status_changes.length === 0 ? <p>Belum ada perubahan; default dihuni.</p> : (
-                      <ol>
-                        {household.status_changes.map((change) => (
-                          <li key={change.id}>{change.effective_month}: {statusLabels[change.status]}</li>
-                        ))}
-                      </ol>
-                    )}
+                    <div className="status-history">
+                      <h3>Riwayat status</h3>
+                      {household.status_changes.length === 0 ? <p>Belum ada perubahan; default dihuni.</p> : (
+                        <ol>
+                          {household.status_changes.map((change) => (
+                            <li key={change.id}>{change.effective_month}: {statusLabels[change.status]}</li>
+                          ))}
+                        </ol>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="card-footer">
+                    <div className="group">
+                      <button
+                        className="quiet-button"
+                        type="button"
+                        aria-expanded={openHistoryId === household.id}
+                        aria-controls={`monthly-history-panel-${household.id}`}
+                        onClick={() => void toggleMonthlyHistory(household)}
+                      >
+                        {openHistoryId === household.id ? 'Tutup riwayat rekap' : 'Lihat riwayat rekap'}
+                      </button>
+                      {!readOnly && (
+                        <button
+                          className="quiet-button"
+                          type="button"
+                          aria-expanded={openStatusId === household.id}
+                          aria-controls={`status-form-panel-${household.id}`}
+                          onClick={() => toggleStatusForm(household)}
+                        >
+                          Catat perubahan status
+                        </button>
+                      )}
+                    </div>
                     {!readOnly && (
-                    <form className="status-form" onSubmit={(event) => void submitStatusChange(event, household)}>
+                      <div className="group">
+                        <button className="quiet-button" type="button" onClick={() => {
+                          setForm(householdToForm(household));
+                          setEditingId(household.id);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}>Ubah</button>
+                        <button className="danger-button" type="button" onClick={() => void removeHousehold(household)}>Hapus</button>
+                      </div>
+                    )}
+                  </div>
+
+                  {openHistoryId === household.id && (
+                    <div className="card-disclosure monthly-history-panel" id={`monthly-history-panel-${household.id}`}>
+                      <h3>Riwayat rekap bulanan</h3>
+                      <p className="monthly-history-label">riwayat dari rekap, bukan kas</p>
+                      {!historyState || historyState.status === 'loading' ? (
+                        <p className="loading">Memuat riwayat rekap…</p>
+                      ) : historyState.status === 'error' ? (
+                        <p className="form-error" role="alert">{historyState.message}</p>
+                      ) : historyState.rows.length === 0 ? (
+                        <p>Belum ada riwayat rekap untuk kavling ini. Ketiadaan data bukan status belum bayar.</p>
+                      ) : (
+                        <ol>
+                          {historyState.rows.map((row) => (
+                            <li key={row.bill_month}>
+                              <span>{row.bill_month}</span>
+                              <strong className={`history-status history-${row.semantic_status}`}>{monthlyHistoryLabels[row.semantic_status]}</strong>
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                    </div>
+                  )}
+
+                  {!readOnly && (
+                    <form
+                      className="card-disclosure status-form"
+                      id={`status-form-panel-${household.id}`}
+                      hidden={openStatusId !== household.id}
+                      onSubmit={(event) => void submitStatusChange(event, household)}
+                    >
                       <label>
                         Status baru
                         <select value={draft.status} onChange={(event) => updateStatusDraft(household, { status: event.target.value as HouseStatus })}>
@@ -334,52 +407,6 @@ export default function HouseholdsPage({ focusHouseholdId, readOnly = false }: {
                       </label>
                       <button className="quiet-button" type="submit">Tambah status</button>
                     </form>
-                    )}
-                  </div>
-
-                  <div className="monthly-history" id={`monthly-history-${household.id}`}>
-                    <button
-                      className="quiet-button"
-                      type="button"
-                      aria-expanded={openHistoryId === household.id}
-                      aria-controls={`monthly-history-panel-${household.id}`}
-                      onClick={() => void toggleMonthlyHistory(household)}
-                    >
-                      {openHistoryId === household.id ? 'Tutup riwayat rekap' : 'Lihat riwayat rekap'}
-                    </button>
-                    {openHistoryId === household.id && (
-                      <div className="monthly-history-panel" id={`monthly-history-panel-${household.id}`}>
-                        <h3>Riwayat rekap bulanan</h3>
-                        <p className="monthly-history-label">riwayat dari rekap, bukan kas</p>
-                        {!historyState || historyState.status === 'loading' ? (
-                          <p className="loading">Memuat riwayat rekap…</p>
-                        ) : historyState.status === 'error' ? (
-                          <p className="form-error" role="alert">{historyState.message}</p>
-                        ) : historyState.rows.length === 0 ? (
-                          <p>Belum ada riwayat rekap untuk kavling ini. Ketiadaan data bukan status belum bayar.</p>
-                        ) : (
-                          <ol>
-                            {historyState.rows.map((row) => (
-                              <li key={row.bill_month}>
-                                <span>{row.bill_month}</span>
-                                <strong className={`history-status history-${row.semantic_status}`}>{monthlyHistoryLabels[row.semantic_status]}</strong>
-                              </li>
-                            ))}
-                          </ol>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {!readOnly && (
-                  <div className="button-row card-actions">
-                    <button className="quiet-button" type="button" onClick={() => {
-                      setForm(householdToForm(household));
-                      setEditingId(household.id);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}>Ubah</button>
-                    <button className="danger-button" type="button" onClick={() => void removeHousehold(household)}>Hapus</button>
-                  </div>
                   )}
                 </article>
               );
