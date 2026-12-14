@@ -266,7 +266,7 @@ export default function App() {
           {page === 'impor' && visible.all.includes('impor') && <BankImportPage />}
           {page === 'tunggakan' && visible.all.includes('tunggakan') && <ArrearsPage readOnly={role === 'rt'} />}
           {page === 'pengaturan' && visible.all.includes('pengaturan') && <SettingsPage role={role} demoMode={demoMode} onSessionExpired={() => setAuthState('login')} />}
-          {page === 'akun' && <AccountSecuritySettings demoMode={demoMode} onSessionExpired={() => setAuthState('login')} />}
+          {page === 'akun' && <AccountSecuritySettings standalone demoMode={demoMode} onSessionExpired={() => setAuthState('login')} />}
         </main>
       </div>
 
@@ -461,11 +461,11 @@ function SettingsPage({ role, demoMode, onSessionExpired: _onSessionExpired }: {
   if (role === 'rt') {
     return (
       <section className="page-section settings-page" aria-labelledby="settings-title">
-        <div className="page-heading">
+        <header className="page-heading">
           <p className="eyebrow">Pengaturan</p>
           <h1 id="settings-title">Aturan buku kas RT</h1>
           <p>Mode baca saja untuk role RT. Perubahan pengaturan hanya dapat dilakukan Bendahara.</p>
-        </div>
+        </header>
         <div className="panel">
           <dl className="settings-readonly-list">
             <div><dt>Iuran bulanan</dt><dd>{formatRupiah(settings.monthly_fee_sen)}</dd></div>
@@ -483,13 +483,13 @@ function SettingsPage({ role, demoMode, onSessionExpired: _onSessionExpired }: {
 
   return (
     <section className="page-section settings-page" aria-labelledby="settings-title">
-      <div className="page-heading">
+      <header className="page-heading">
         <p className="eyebrow">Pengaturan</p>
         <h1 id="settings-title">Aturan buku kas RT</h1>
         <p>
           Iuran bulanan saat ini <strong>{formatRupiah(settings.monthly_fee_sen)}</strong>.
         </p>
-      </div>
+      </header>
 
       <CashOpeningSettings settings={settings} />
 

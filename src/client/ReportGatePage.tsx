@@ -165,7 +165,7 @@ export default function ReportGatePage({ onOpenSettings, initialMonth, role }: {
 
   return (
     <section className="page-section report-page" aria-labelledby="report-page-title">
-      <div className="page-heading report-controls no-print">
+      <header className="page-heading no-print">
         <p className="eyebrow">Laporan</p>
         <h1 id="report-page-title">Laporan kas bulanan</h1>
         <p>
@@ -173,6 +173,9 @@ export default function ReportGatePage({ onOpenSettings, initialMonth, role }: {
             ? `Periode ${formatReportDate(ready.period.startDate)} sampai ${formatReportDate(ready.period.endDate)}. PDF, CSV, dan ringkasan WA memakai angka yang sama dengan halaman ini.`
             : 'PDF, CSV, dan ringkasan WA memakai angka yang sama dengan halaman ini.'}
         </p>
+      </header>
+
+      <div className="report-controls no-print">
         <div className="report-control-grid">
           <div className="field">
             <label htmlFor="report-month">Bulan laporan</label>
@@ -256,7 +259,7 @@ function MonthlyReportDocument({ report }: { report: ReportReadyForRole }) {
         {sectionHeading('report-section-1', 1, 'Judul dan periode')}
         <div className="report-document-title">
           <p className="eyebrow">Kas RT</p>
-          <h1>{report.title}</h1>
+          <h2>{report.title}</h2>
           <p>
             Periode {formatReportDate(report.period.startDate)} sampai {formatReportDate(report.period.endDate)}
             {' '}({formatReportMonth(report.month)})

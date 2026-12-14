@@ -199,13 +199,11 @@ export default function SummaryPage({
         )}
       </div>
 
-      <div className="summary-page-head">
-        <div>
-          <p className="eyebrow">Ringkasan kas</p>
-          <h1 id="summary-title">Iuran dan tunggakan</h1>
-        </div>
+      <header className="page-heading">
+        <p className="eyebrow">Ringkasan kas</p>
+        <h1 id="summary-title">Iuran dan tunggakan</h1>
         <p>Posisi data mengikuti Tanggal posisi. Nominal iuran tidak memakai tanda arah.</p>
-      </div>
+      </header>
 
       {searchActive && (
         <div className="summary-panel summary-search-panel" aria-live="polite">

@@ -213,11 +213,11 @@ export default function BankImportPage() {
 
   return (
     <section className="page-section" aria-labelledby="impor-title">
-      <div className="page-heading">
+      <header className="page-heading">
         <p className="eyebrow">Impor BCA</p>
         <h1 id="impor-title">Impor mutasi KlikBCA dengan filter privasi</h1>
         <p>CSV dibaca dan disaring di perangkat ini. Transaksi yang dibuang tidak dikirim atau disimpan; antrean manual hanya menyimpan tanggal, nominal, hash dedupe, dan kandidat rumah.</p>
-      </div>
+      </header>
 
       <div className="import-layout">
         <section className="panel" aria-labelledby="upload-bca-title">

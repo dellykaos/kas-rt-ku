@@ -14,6 +14,7 @@
   --ink: #16202D;
   --muted: #4F5D6E;
   --secondary: #4F5D6E;
+  --secondary-on-bg: #3F4B5B;
   --line: rgba(22, 32, 45, 0.14);
   --divider: rgba(22, 32, 45, 0.08);
   --accent: #1268E3;
@@ -176,6 +177,7 @@ label {
 input,
 textarea {
   width: 100%;
+  min-width: 0;
   border: 1px solid var(--line);
   border-radius: 0;
   padding: 11px 12px;
@@ -325,7 +327,41 @@ textarea:focus {
 }
 
 .page-heading {
-  margin-bottom: 24px;
+  margin: 0 0 16px;
+}
+
+.page-heading .eyebrow {
+  margin: 0 0 4px;
+  color: var(--secondary-on-bg);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 450;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.page-heading h1 {
+  max-width: 720px;
+  margin: 0;
+  font-size: clamp(1.45rem, 4vw, 1.65rem);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.page-heading p:not(.eyebrow) {
+  max-width: 72ch;
+  margin: 6px 0 0;
+  color: var(--secondary-on-bg);
+  font-size: 0.875rem;
+  font-weight: 450;
+  line-height: 1.5;
+}
+
+.summary-page > .page-heading,
+.report-page > .page-heading {
+  margin-bottom: 0;
 }
 
 .empty-panel {
@@ -399,6 +435,7 @@ textarea:focus {
 }
 
 fieldset {
+  min-width: 0;
   margin: 0;
   padding: 18px;
   border: 1px solid var(--line);
@@ -422,6 +459,13 @@ fieldset > .field-help {
 .field-grid {
   display: grid;
   gap: 14px;
+  min-width: 0;
+}
+
+.settings-form > *,
+.field-grid > *,
+.field {
+  min-width: 0;
 }
 
 .field label {
@@ -429,13 +473,14 @@ fieldset > .field-help {
 }
 
 .field-help {
+  overflow-wrap: anywhere;
   margin-bottom: 0;
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 0.82rem;
 }
 
 .account-security {
-  margin-top: 22px;
+  margin-top: 0;
   scroll-margin-top: 88px;
 }
 
@@ -553,6 +598,7 @@ fieldset > .field-help {
 
 select {
   width: 100%;
+  min-width: 0;
   min-height: 46px;
   border: 1px solid var(--line);
   border-radius: 0;
@@ -572,6 +618,7 @@ select:focus-visible {
 }
 
 .panel {
+  min-width: 0;
   padding: 20px;
   border: 1px solid var(--line);
   background: var(--surface);
@@ -633,6 +680,10 @@ select:focus-visible {
 
 .household-list-panel {
   margin-top: 18px;
+}
+
+.page-heading + .household-list-panel {
+  margin-top: 0;
 }
 
 .household-list {
@@ -715,6 +766,7 @@ select:focus-visible {
 }
 
 .household-facts dt {
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 0.72rem;
@@ -949,11 +1001,13 @@ select:focus-visible {
 }
 
 .arrears-overview div {
+  min-width: 0;
   border-left: 3px solid var(--gold);
   padding-left: 12px;
 }
 
 .arrears-overview dt {
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 0.74rem;
@@ -962,7 +1016,9 @@ select:focus-visible {
 }
 
 .arrears-overview dd {
+  min-width: 0;
   margin: 4px 0 0;
+  overflow-wrap: anywhere;
   font-size: 1.3rem;
   font-weight: 800;
   line-height: 1.1;
@@ -1011,9 +1067,16 @@ select:focus-visible {
 }
 
 .arrears-table td {
+  min-width: 0;
   padding: 13px 12px;
   border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
   vertical-align: top;
+}
+
+.arrears-table td > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .arrears-table tbody:last-child td {
@@ -1206,9 +1269,11 @@ select:focus-visible {
 }
 
 .running-due-card dd {
+  min-width: 0;
   margin: 3px 0 0;
+  overflow-wrap: anywhere;
   font-weight: 800;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 @media (min-width: 720px) {
@@ -1328,8 +1393,8 @@ select:focus-visible {
 }
 
 .summary-page .eyebrow {
-  margin-bottom: 3px;
-  color: var(--secondary);
+  margin-bottom: 4px;
+  color: var(--secondary-on-bg);
   font-family: inherit;
   font-size: 0.8rem;
   font-weight: 450;
@@ -1420,7 +1485,7 @@ select:focus-visible {
   color: var(--secondary);
   font-size: 0.78rem;
   font-weight: 450;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .summary-date-field input {
@@ -1448,7 +1513,8 @@ select:focus-visible {
   border-radius: var(--radius-md);
   padding: 0 18px;
   font-weight: 600;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .summary-primary-action {
@@ -1472,23 +1538,6 @@ select:focus-visible {
 
 .summary-secondary-action:hover {
   background: rgba(255, 255, 255, 0.72);
-}
-
-.summary-page-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: end;
-  gap: 16px;
-  padding: 0 4px;
-}
-
-.summary-page-head > p {
-  max-width: 46ch;
-  margin-bottom: 0;
-  color: var(--secondary);
-  font-size: 0.85rem;
-  line-height: 1.45;
-  text-align: right;
 }
 
 .summary-panel-header {
@@ -1756,6 +1805,7 @@ select:focus-visible {
 .summary-accounts-table td {
   min-width: 0;
   padding: 10px 8px;
+  overflow-wrap: anywhere;
   text-align: left;
   vertical-align: middle;
 }
@@ -1801,9 +1851,10 @@ select:focus-visible {
 
 .summary-arrears-table .num,
 .summary-accounts-table .num {
+  overflow-wrap: anywhere;
   text-align: right;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .summary-household-cell,
@@ -2359,16 +2410,6 @@ select:focus-visible {
     grid-template-columns: 1fr;
   }
 
-  .summary-page-head {
-    flex-direction: column;
-    align-items: start;
-    gap: 6px;
-  }
-
-  .summary-page-head > p {
-    text-align: left;
-  }
-
   .summary-panel {
     padding: 16px;
   }
@@ -2603,10 +2644,15 @@ select:focus-visible {
 
 .panel-heading-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 14px;
   margin-bottom: 14px;
+}
+
+.panel-heading-row > * {
+  min-width: 0;
 }
 
 .panel-heading-row h2 {
@@ -2896,15 +2942,10 @@ select:focus-visible {
   backdrop-filter: blur(var(--glass-blur)) saturate(140%);
 }
 
-.report-controls > p:not(.eyebrow) {
-  max-width: 62ch;
-  margin-bottom: 0;
-}
-
 .report-control-grid {
   display: grid;
   gap: 12px;
-  margin-top: 16px;
+  margin-top: 0;
 }
 
 .report-control-grid .field {
@@ -3025,7 +3066,7 @@ select:focus-visible {
   letter-spacing: 0.06em;
 }
 
-.report-document-title h1 {
+.report-document-title h2 {
   max-width: none;
   margin-bottom: 6px;
   font-size: clamp(1.4rem, 5vw, 1.9rem);
@@ -3125,9 +3166,9 @@ select:focus-visible {
 }
 
 .report-table .numeric {
+  overflow-wrap: anywhere;
   text-align: right;
-  white-space: nowrap;
-  overflow-wrap: normal;
+  white-space: normal;
 }
 
 .report-table thead .numeric {
@@ -3250,6 +3291,8 @@ select:focus-visible {
 .signature-grid > div {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .signature-grid > div > :last-child {
@@ -3400,6 +3443,10 @@ select:focus-visible {
   min-width: 0;
 }
 
+.app-main-column > * {
+  min-width: 0;
+}
+
 .side-nav {
   display: none;
 }
@@ -3409,9 +3456,11 @@ select:focus-visible {
   top: 12px;
   z-index: 24;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
+  min-width: 0;
   min-height: 64px;
   margin: 0;
   border: 1px solid var(--glass-border);
@@ -3425,6 +3474,11 @@ select:focus-visible {
 }
 
 .topbar .brand {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.topbar .brand > div {
   min-width: 0;
 }
 
@@ -3466,8 +3520,10 @@ select:focus-visible {
   left: 12px;
   z-index: 30;
   display: grid;
+  min-width: 0;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 2px;
+  width: calc(100% - 24px);
   height: auto;
   border: 1px solid var(--glass-border);
   border-radius: 22px;
@@ -3494,18 +3550,18 @@ select:focus-visible {
   font-size: 0.7rem;
   font-weight: 500;
   line-height: 1.1;
-  overflow-wrap: normal;
-  hyphens: none;
+  overflow-wrap: anywhere;
+  hyphens: auto;
   box-shadow: none;
   text-align: center;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .bottom-nav button span {
   display: block;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .nav-icon {
@@ -3877,6 +3933,7 @@ fieldset,
     right: 8px;
     bottom: 8px;
     left: 8px;
+    width: calc(100% - 16px);
     padding: 5px;
   }
 
@@ -4037,7 +4094,7 @@ fieldset,
     padding: 4mm 0;
   }
 
-  .report-document-title h1 {
+  .report-document-title h2 {
     font-size: 19pt;
   }
 
@@ -4174,8 +4231,11 @@ fieldset,
 
 .topbar-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 0.75rem;
+  min-width: 0;
 }
 
 .user-chip {
@@ -4190,6 +4250,21 @@ fieldset,
 .settings-readonly-list {
   display: grid;
   gap: 0.85rem;
+}
+
+.settings-readonly-list div {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.settings-readonly-list dt,
+.settings-readonly-list dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-readonly-list dd {
+  margin-inline-start: 0;
 }
 
 .settings-readonly-list div,
@@ -4208,15 +4283,31 @@ fieldset,
 
 .user-row {
   flex-wrap: wrap;
+  min-width: 0;
   border-top: 1px solid rgb(0 0 0 / 0.08);
   padding-top: 0.8rem;
+}
+
+.user-row > *,
+.user-row label,
+.reset-passphrase-inline {
+  min-width: 0;
+}
+
+.user-row span {
+  overflow-wrap: anywhere;
 }
 
 .user-row label,
 .reset-passphrase-inline {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.45rem;
   align-items: center;
+}
+
+.reset-passphrase-inline input {
+  flex: 1 1 10rem;
 }
 
 @media (max-width: 520px) {
