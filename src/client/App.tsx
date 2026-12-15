@@ -88,6 +88,11 @@ export default function App() {
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
 
+  function closeMoreSheet() {
+    setMoreSheetOpen(false);
+    moreButtonRef.current?.focus();
+  }
+
   useEffect(() => {
     async function restoreAuth() {
       try {
@@ -124,8 +129,7 @@ export default function App() {
     function handleSheetKeys(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         event.preventDefault();
-        setMoreSheetOpen(false);
-        moreButtonRef.current?.focus();
+        closeMoreSheet();
         return;
       }
       if (event.key !== 'Tab') {
@@ -298,7 +302,7 @@ export default function App() {
       </nav>
 
       {moreSheetOpen && (
-        <div className="sheet-scrim" onClick={() => setMoreSheetOpen(false)}>
+        <div className="sheet-scrim" onClick={closeMoreSheet}>
           <div
             ref={sheetRef}
             id="more-navigation-sheet"
@@ -310,7 +314,7 @@ export default function App() {
           >
             <div className="more-sheet-header">
               <h2>Menu lainnya</h2>
-              <button type="button" className="quiet-button" onClick={() => setMoreSheetOpen(false)}>Tutup</button>
+              <button type="button" className="quiet-button" onClick={closeMoreSheet}>Tutup</button>
             </div>
             <div className="more-sheet-grid">
               {morePages.map((item) => (
@@ -319,7 +323,10 @@ export default function App() {
                   type="button"
                   className={page === item ? 'active' : ''}
                   aria-current={page === item ? 'page' : undefined}
-                  onClick={() => openPage(item)}
+                  onClick={() => {
+                    setPage(item);
+                    closeMoreSheet();
+                  }}
                 >
                   <NavIcon icon={item} />
                   {pageLabels[item]}
