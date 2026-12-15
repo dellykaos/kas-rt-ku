@@ -1,0 +1,40 @@
+{
+  "fixture": "synthetic-cash-workbook-fixture.xlsx",
+  "fictional": true,
+  "containsRealResidentData": false,
+  "sheets": [
+    "Januari (canonical_split)",
+    "Mei (legacy_combined)",
+    "Recap 2026 (control)",
+    "Summary (control/reference)",
+    "Simulasi (exclude)"
+  ],
+  "expectedCanonical": {
+    "periodRule": "2026-01 means 2025-12-25 through 2026-01-24 when cutoff day is 24",
+    "accounts": [
+      "bca",
+      "cash"
+    ],
+    "openingTotalSen": 150000000,
+    "incomeBcaSen": 45000000,
+    "expenseBcaSen": 30000000,
+    "incomeCashSen": 10000000,
+    "expenseCashSen": 5000000,
+    "closingTotalSen": 170000000,
+    "transferPairs": 1,
+    "detailEqualsNonTransferExpense": true,
+    "expenseCategories": {
+      "Gaji security fiktif": "security",
+      "Token listrik fiktif": "electricity"
+    }
+  },
+  "parserNote": "Anchor sections by exact Indonesian labels, not fixed row numbers; use cached formula values and never evaluate formulas.",
+  "expectedLegacy": {
+    "account": "legacy_combined",
+    "incomeCombinedSen": 30000000,
+    "expenseCombinedSen": 20000000,
+    "openingSen": 80000000,
+    "closingSen": 90000000,
+    "reconciliationLevel": "combined_total"
+  }
+}
