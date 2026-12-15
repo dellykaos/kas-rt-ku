@@ -13,10 +13,12 @@ describe('migrasi branding laporan', () => {
     try {
       const migrationsDir = join(dir, 'drizzle-before-0009');
       cpSync('drizzle', migrationsDir, { recursive: true });
-      rmSync(join(migrationsDir, '0009_grey_madripoor.sql'));
+      for (const migration of ['0009_grey_madripoor.sql', '0010_gorgeous_ezekiel_stane.sql']) {
+        rmSync(join(migrationsDir, migration), { force: true });
+      }
       const journalPath = join(migrationsDir, 'meta', '_journal.json');
       const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: Array<{ tag: string }> };
-      journal.entries = journal.entries.filter((entry) => entry.tag !== '0009_grey_madripoor');
+      journal.entries = journal.entries.filter((entry) => !['0009_grey_madripoor', '0010_gorgeous_ezekiel_stane'].includes(entry.tag));
       writeFileSync(journalPath, JSON.stringify(journal, null, 2));
 
       const dbPath = join(dir, 'kas-rt.db');

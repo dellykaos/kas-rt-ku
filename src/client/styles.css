@@ -4795,3 +4795,12 @@ fieldset,
   outline: 3px solid #1a5fb4;
   outline-offset: 2px;
 }
+
+.historical-report-notice {
+  border: 1px solid #c7a76a;
+  background: #fff8e8;
+  color: #4f3c12;
+  padding: 0.65rem 0.8rem;
+  border-radius: 6px;
+  font-size: 0.92rem;
+}
