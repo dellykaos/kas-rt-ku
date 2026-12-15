@@ -1,10 +1,91 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
 const baseUrl = 'http://127.0.0.1:4177';
 
 async function authenticate(page: Page) {
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Keluar', exact: true })).toBeVisible();
+}
+
+const extraRoleCredentials = {
+  rt: { username: 'e2e.rt', passphrase: 'passphrase-e2e-rt-fiktif' },
+  viewer: { username: 'e2e.viewer', passphrase: 'passphrase-e2e-viewer-fiktif' }
+} as const;
+type ExtraRole = keyof typeof extraRoleCredentials;
+
+async function ensureExtraRoleUsers(context: BrowserContext) {
+  const usersResponse = await context.request.get(`${baseUrl}/api/users`);
+  expect(usersResponse.status(), await usersResponse.text()).toBe(200);
+  const users = await usersResponse.json() as Array<{ username: string }>;
+  for (const role of Object.keys(extraRoleCredentials) as ExtraRole[]) {
+    const credentials = extraRoleCredentials[role];
+    if (users.some((user) => user.username === credentials.username)) {
+      continue;
+    }
+    const created = await context.request.post(`${baseUrl}/api/users`, {
+      headers: { 'x-kasrt-request': 'users' },
+      data: {
+        username: credentials.username,
+        displayName: role === 'rt' ? 'RT E2E Fiktif' : 'Viewer E2E Fiktif',
+        role,
+        passphrase: credentials.passphrase
+      }
+    });
+    expect(created.status(), await created.text()).toBe(201);
+  }
+}
+
+async function openExtraRolePage(browser: Browser, role: ExtraRole) {
+  const roleContext = await browser.newContext({
+    baseURL: baseUrl,
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true
+  });
+  const login = await roleContext.request.post(`${baseUrl}/api/auth/login`, {
+    data: extraRoleCredentials[role]
+  });
+  expect(login.status(), await login.text()).toBe(200);
+  const rolePage = await roleContext.newPage();
+  await rolePage.goto('/');
+  await expect(rolePage.getByRole('button', { name: 'Keluar', exact: true }).first()).toBeVisible();
+  return { roleContext, rolePage };
+}
+
+async function openMoreSheet(page: Page) {
+  const moreButton = page.locator('.bottom-nav').getByRole('button', { name: 'Lainnya', exact: true });
+  await moreButton.press('Enter');
+  const sheet = page.getByRole('dialog', { name: 'Menu lainnya' });
+  await expect(sheet).toBeVisible();
+  return { moreButton, sheet };
+}
+
+async function expectSheetClosedAndMoreFocused(sheet: Locator, moreButton: Locator) {
+  await expect(sheet).toBeHidden();
+  await expect(moreButton).toBeFocused();
+  await expect(moreButton).toHaveAttribute('aria-expanded', 'false');
+}
+
+async function clickSheetScrimOutsidePanel(page: Page) {
+  const point = await page.evaluate(() => {
+    const scrim = document.querySelector('.sheet-scrim');
+    const panel = document.querySelector('.more-sheet');
+    if (!scrim || !panel) {
+      throw new Error('Scrim atau panel sheet tidak ditemukan.');
+    }
+    const scrimBox = scrim.getBoundingClientRect();
+    const panelBox = panel.getBoundingClientRect();
+    for (let y = scrimBox.top + 2; y < scrimBox.bottom - 2; y += 10) {
+      for (let x = scrimBox.left + 2; x < scrimBox.right - 2; x += 10) {
+        const insidePanel = x >= panelBox.left && x <= panelBox.right && y >= panelBox.top && y <= panelBox.bottom;
+        if (!insidePanel && document.elementFromPoint(x, y) === scrim) {
+          return { x, y };
+        }
+      }
+    }
+    throw new Error('Tidak ada titik scrim di luar panel sheet.');
+  });
+  await page.mouse.click(point.x, point.y);
 }
 
 function todayString(): string {
@@ -225,8 +306,92 @@ test('bottom nav mobile punya empat slot dan sheet Lainnya bisa dipakai dengan k
   await expect(moreButton).toBeFocused();
 
   await moreButton.press('Enter');
-  await page.getByRole('dialog', { name: 'Menu lainnya' }).getByRole('button', { name: 'Pengaturan', exact: true }).press('Enter');
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole('button', { name: 'Pengaturan', exact: true }).press('Enter');
   await expect(page.getByRole('heading', { name: 'Aturan buku kas RT' })).toBeVisible();
+  await expect(sheet).toBeHidden();
+  await expect(moreButton).toBeFocused();
+  await expect(moreButton).toHaveAttribute('aria-expanded', 'false');
+  await expect(moreButton).toHaveAttribute('aria-current', 'page');
+});
+
+test('sheet Lainnya mengembalikan fokus saat ditutup lewat tombol Tutup', async ({ page }) => {
+  await authenticate(page);
+  const { moreButton, sheet } = await openMoreSheet(page);
+
+  await sheet.getByRole('button', { name: 'Tutup', exact: true }).click();
+
+  await expectSheetClosedAndMoreFocused(sheet, moreButton);
+});
+
+test('sheet Lainnya mengembalikan fokus saat ditutup lewat scrim', async ({ page }) => {
+  await authenticate(page);
+  const { moreButton, sheet } = await openMoreSheet(page);
+
+  await clickSheetScrimOutsidePanel(page);
+
+  await expectSheetClosedAndMoreFocused(sheet, moreButton);
+});
+
+test('klik di dalam panel sheet Lainnya tidak menutup sheet', async ({ page }) => {
+  await authenticate(page);
+  const { sheet } = await openMoreSheet(page);
+
+  await sheet.getByRole('heading', { name: 'Menu lainnya', exact: true }).click();
+
+  await expect(sheet).toBeVisible();
+});
+
+test('navigasi bottom nav mobile mempertahankan fokus di tombol yang dipilih', async ({ page }) => {
+  await authenticate(page);
+  const nav = page.locator('.bottom-nav');
+  const cases = [
+    { label: 'Pembayaran', heading: 'Entri pembayaran' },
+    { label: 'Tunggakan', heading: 'Siapa yang perlu diingatkan lebih dulu?' },
+    { label: 'Ringkasan', heading: 'Saldo kas RT' }
+  ];
+
+  for (const item of cases) {
+    const button = nav.getByRole('button', { name: item.label, exact: true });
+    await button.press('Enter');
+    await expect(page.getByRole('heading', { name: item.heading })).toBeVisible();
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute('aria-current', 'page');
+  }
+});
+
+test('navigasi side nav desktop mempertahankan fokus di tombol yang dipilih', async ({ page }) => {
+  await authenticate(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const sideNav = page.locator('.side-nav');
+  await expect(sideNav).toBeVisible();
+
+  const paymentButton = sideNav.getByRole('button', { name: 'Pembayaran', exact: true });
+  await paymentButton.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Entri pembayaran' })).toBeVisible();
+  await expect(paymentButton).toBeFocused();
+  await expect(paymentButton).toHaveAttribute('aria-current', 'page');
+
+  const settingsButton = sideNav.getByRole('button', { name: 'Pengaturan', exact: true });
+  await settingsButton.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Aturan buku kas RT' })).toBeVisible();
+  await expect(settingsButton).toBeFocused();
+  await expect(settingsButton).toHaveAttribute('aria-current', 'page');
+});
+
+test('sheet Lainnya mengembalikan fokus saat ditutup untuk RT dan Viewer', async ({ context, browser }) => {
+  await ensureExtraRoleUsers(context);
+
+  for (const role of ['rt', 'viewer'] as const) {
+    const { roleContext, rolePage } = await openExtraRolePage(browser, role);
+    try {
+      const { moreButton, sheet } = await openMoreSheet(rolePage);
+      await sheet.getByRole('button', { name: 'Tutup', exact: true }).click();
+      await expectSheetClosedAndMoreFocused(sheet, moreButton);
+    } finally {
+      await roleContext.close();
+    }
+  }
 });
 
 test('mode reduced transparency memakai panel solid fallback', async ({ page, context }) => {
