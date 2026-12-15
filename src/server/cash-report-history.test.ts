@@ -238,7 +238,8 @@ describe('normalisasi dry-run laporan kas historis', () => {
     });
     const jan = period(result, '2026-01');
     expect(jan.layout).toBe('canonical_split');
-    expect(jan.verdict).toBe('ready');
+    expect(jan.verdict).toBe('review');
+    expect(jan.flags.some((flag) => flag.code === 'other_category_review_required')).toBe(true);
     expect(jan.openingBalances).toEqual({ bca: 100000000, cash: 50000000 });
     expect(jan.closingBalances).toEqual({ bca: 115000000, cash: 55000000 });
     expect(jan.workbookTotals).toMatchObject({ incomeBca: 45000000, expenseBca: 30000000, incomeCash: 10000000, expenseCash: 5000000 });
@@ -248,7 +249,7 @@ describe('normalisasi dry-run laporan kas historis', () => {
     expect(result.categoryCounts.security).toBe(1);
     expect(result.categoryCounts.electricity).toBe(1);
     expect(result.counts.candidate).toBeGreaterThan(0);
-    expect(result.counts.conflict).toBe(0);
+    expect(result.counts.conflict).toBe(1);
   });
 
   it('mengikuti priority manifest sehingga iuran RW tidak tertelan keyword biaya transfer', () => {
@@ -259,6 +260,17 @@ describe('normalisasi dry-run laporan kas historis', () => {
       categoryManifest: manifest
     });
     expect(result.rows.find((entry) => entry.section === 'expense_bca')?.sourceCategoryKey).toBe('rw_rt_fee');
+  });
+
+  it('menolak endpoint range formula di luar batas row parser sebelum ekspansi', () => {
+    const startedAt = performance.now();
+    expect(() => analyzeCashReportHistory({
+      workbooks: [{ workbook: workbook([canonicalSheet('Januari', 1, {
+        expenseBcaFormula: 'SUM(F22:F999999999)'
+      })]), year: 2026 }],
+      categoryManifest: manifest
+    })).toThrow(/range formula|batas row/i);
+    expect(performance.now() - startedAt).toBeLessThan(250);
   });
 
   it('menolak noise floating point dan nominal lebih dari dua desimal', () => {
@@ -346,6 +358,27 @@ describe('normalisasi dry-run laporan kas historis', () => {
     expect(period(result, '2024-06').reconciliation.legacy_combined).toMatchObject({ status: 'pass' });
   });
 
+  it('menghitung placeholder legacy bernominal kosong sebagai source row rejected tanpa mengubah nominal atau rekonsiliasi', () => {
+    const baseline = analyzeCashReportHistory({
+      workbooks: [{ workbook: workbook([legacySheet('Mei', 1)]), year: 2024 }],
+      categoryManifest: manifest
+    });
+    const sheet = legacySheet('Mei', 1);
+    const expenseTotalRow = sheet.cells.find((entry) => entry.value === 'TOTAL PENGELUARAN')!.row;
+    (sheet.cells as ParsedXlsxCell[]).push(cell(expenseTotalRow - 1, 4, 'Placeholder legacy fiktif'));
+    const withPlaceholder = analyzeCashReportHistory({
+      workbooks: [{ workbook: workbook([sheet]), year: 2024 }],
+      categoryManifest: manifest
+    });
+    expect(withPlaceholder.counts.sourceRows).toBe(baseline.counts.sourceRows + 1);
+    expect(withPlaceholder.counts.missingAmountRows).toBe(baseline.counts.missingAmountRows + 1);
+    expect(withPlaceholder.counts.rejected).toBe(baseline.counts.rejected + 1);
+    expect(withPlaceholder.counts.nonzeroRows).toBe(baseline.counts.nonzeroRows);
+    expect(withPlaceholder.categoryCounts).toEqual(baseline.categoryCounts);
+    expect(period(withPlaceholder, '2024-05').workbookTotals).toEqual(period(baseline, '2024-05').workbookTotals);
+    expect(period(withPlaceholder, '2024-05').reconciliation.legacy_combined).toEqual(period(baseline, '2024-05').reconciliation.legacy_combined);
+  });
+
   it('memeriksa chain canonical-canonical dan legacy gabungan ke split BCA+Cash', () => {
     const jan = canonicalSheet('Januari', 1);
     const feb = canonicalSheet('Februari', 2, { openingBcaSen: 115000000, openingCashSen: 55000000 });
@@ -390,6 +423,8 @@ describe('normalisasi dry-run laporan kas historis', () => {
     });
     const unmatchedTransfer = unmatched.rows.find((entry) => entry.isInternalTransfer && entry.section === 'expense_bca')!;
     expect(unmatchedTransfer.transferPairStatus).toBe('unmatched');
+    expect(unmatchedTransfer.flags.some((flag) => flag.code === 'transfer_unmatched' && flag.severity === 'hold')).toBe(true);
+    expect(period(unmatched, '2026-01').verdict).toBe('review');
 
     const ambiguous = analyzeCashReportHistory({
       workbooks: [{ workbook: workbook([canonicalSheet('Januari', 1, {
@@ -450,6 +485,34 @@ describe('normalisasi dry-run laporan kas historis', () => {
     const row = result.rows.find((entry) => entry.section === 'expense_bca')!;
     expect(row.isInternalTransfer).toBe(false);
     expect(row.flags.some((flag) => flag.code === 'transfer_direction_ambiguous')).toBe(true);
+  });
+
+  it('mewajibkan keyword gerakan transfer selain frasa arah cash/rekening', () => {
+    const result = analyzeCashReportHistory({
+      workbooks: [{ workbook: workbook([canonicalSheet('Januari', 1, {
+        expenseBca: [{ description: '5/1 Pengeluaran ke cash fiktif', amountSen: 5000000 }],
+        incomeCash: []
+      })]), year: 2026 }],
+      categoryManifest: manifest
+    });
+    const row = result.rows.find((entry) => entry.section === 'expense_bca')!;
+    expect(row.isInternalTransfer).toBe(false);
+    expect(row.transferLike).toBe(false);
+  });
+
+  it('tidak mengaktifkan keyword transfer generik di luar arah eksplisit kontrak', () => {
+    const result = analyzeCashReportHistory({
+      workbooks: [{ workbook: workbook([canonicalSheet('Januari', 1, {
+        expenseBca: [{ description: '5/1 Ambil uang fiktif', amountSen: 5000000 }],
+        expenseCash: [{ description: '6/1 Setor tunai fiktif', amountSen: 3000000 }]
+      })]), year: 2026 }],
+      categoryManifest: manifest
+    });
+    const genericRows = result.rows.filter((entry) => entry.normalizedDescription.includes('ambil uang') || entry.normalizedDescription.includes('setor tunai'));
+    expect(genericRows).toHaveLength(2);
+    expect(genericRows.every((entry) => !entry.isInternalTransfer)).toBe(true);
+    expect(genericRows.find((entry) => entry.normalizedDescription.includes('ambil uang'))?.transferLike).toBe(false);
+    expect(genericRows.find((entry) => entry.normalizedDescription.includes('setor tunai'))?.flags.some((flag) => flag.code === 'transfer_direction_ambiguous')).toBe(true);
   });
 
   it('menjadikan keyword transfer tanpa arah jelas sebagai conflict, bukan tebakan internal', () => {
@@ -532,6 +595,30 @@ describe('normalisasi dry-run laporan kas historis', () => {
     const control = result.controlSheets.find((entry) => entry.sheetName === 'Recap 2026');
     expect(control?.status).toBe('conflict');
     expect(control?.flags.some((flag) => flag.code === 'recap_control_numeric_invalid')).toBe(true);
+    expect(period(result, '2026-01').verdict).toBe('blocked');
+    expect(period(result, '2026-01').flags.some((flag) => flag.code === 'recap_control_numeric_invalid' && flag.severity === 'blocking')).toBe(true);
+  });
+
+  it('menjadikan cached value Recap yang hilang sebagai blocking conflict periode', () => {
+    const recap: ParsedXlsxSheet = {
+      index: 2,
+      name: 'Recap 2026',
+      cells: [
+        cell(2, 2, 'Pemasukan'),
+        cell(2, 3, 'Pengeluaran'),
+        cell(3, 1, 'Januari'),
+        cell(3, 2, '0', 'SUM(F3)', true),
+        cell(3, 3, '250000')
+      ]
+    };
+    const result = analyzeCashReportHistory({
+      workbooks: [{ workbook: workbook([canonicalSheet('Januari', 1), recap]), year: 2026 }],
+      categoryManifest: manifest
+    });
+    const control = result.controlSheets.find((entry) => entry.sheetName === 'Recap 2026');
+    expect(control?.status).toBe('conflict');
+    expect(control?.flags.some((flag) => flag.code === 'recap_control_missing_cached_value')).toBe(true);
+    expect(period(result, '2026-01').verdict).toBe('blocked');
   });
 
   it('membaca fixture sintetis XLSX T1 dan memenuhi kontrol canonical/legacy', async () => {

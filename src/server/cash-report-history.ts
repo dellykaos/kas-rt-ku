@@ -15,7 +15,8 @@ export const cashReportHistoryParserLimits: ImportHistoryParserLimits = {
   maxStringChars: 1024,
   maxFormulaChars: 512,
   maxXmlCells: 100_000,
-  maxMeaningfulCells: 8_192,
+  maxMeaningfulCells: 12_288,
+  maxMeaningfulCellsPerSheet: 8_192,
   maxMergedRangesPerSheet: 128,
   allowPassiveExternalHyperlinks: false
 };
@@ -297,10 +298,12 @@ export function analyzeCashReportHistory(input: CashReportAnalyzeInput): CashRep
   const detailRows = extracted.flatMap((entry) => entry.detailRows);
   applyTransferPairing(rows);
   applyDuplicateClassification(rows);
+  applyReviewGates(rows);
   const periods = buildPeriodReports(extracted);
   const chainChecks = buildChainChecks(periods);
   applyChainFlags(periods, chainChecks);
   const controlSheets = input.workbooks.flatMap((workbookInput) => extractControlSheets(workbookInput.workbook, extracted));
+  applyControlSheetFlags(periods, controlSheets);
   const categoryCounts: Record<string, number> = {};
   const otherGroupMap = new Map<string, CashReportOtherGroup>();
   for (const row of rows) {
@@ -781,6 +784,23 @@ function applyTransferPairing(rows: CashReportNormalizedRow[]): void {
   }
 }
 
+function applyReviewGates(rows: CashReportNormalizedRow[]): void {
+  for (const row of rows) {
+    if (row.disposition === 'duplicate' || row.amountSen === null || row.amountSen === 0) continue;
+    const flagSpecs: { code: string; applies: boolean }[] = [
+      { code: 'transfer_unmatched', applies: row.transferPairStatus === 'unmatched' },
+      { code: 'other_category_review_required', applies: row.sourceCategoryKey === 'other_income' || row.sourceCategoryKey === 'other_expense' }
+    ];
+    for (const spec of flagSpecs) {
+      if (!spec.applies || row.flags.some((flag) => flag.code === spec.code)) continue;
+      row.flags.push({ code: spec.code, severity: 'hold', period: row.period, account: row.account, sheetName: row.provenance.sheetName, row: row.provenance.row });
+    }
+    if (row.flags.some((flag) => flag.severity !== 'warning') && row.disposition === 'candidate') {
+      row.disposition = 'conflict';
+    }
+  }
+}
+
 function applyDuplicateClassification(rows: CashReportNormalizedRow[]): void {
   const seen = new Map<string, { workbookSha256: string; sheetName: string }>();
   for (const row of rows) {
@@ -835,6 +855,23 @@ function buildPeriodReports(extracted: ExtractedSheet[]): CashReportPeriodReport
       flags
     };
   });
+}
+
+function applyControlSheetFlags(periods: CashReportPeriodReport[], controlSheets: CashReportControlSheet[]): void {
+  const byPeriod = new Map(periods.map((period) => [period.period, period]));
+  for (const control of controlSheets) {
+    for (const flag of control.flags) {
+      if (!flag.period) continue;
+      const period = byPeriod.get(flag.period);
+      if (!period) continue;
+      if (!period.flags.some((existing) => existing.code === flag.code && existing.sheetName === flag.sheetName && existing.row === flag.row)) {
+        period.flags.push(flag);
+      }
+    }
+  }
+  for (const period of periods) {
+    period.verdict = period.flags.some((flag) => flag.severity === 'blocking') ? 'blocked' : period.flags.length > 0 ? 'review' : 'ready';
+  }
 }
 
 function buildReconciliation(
@@ -979,7 +1016,14 @@ function checkRecapSheet(workbook: ParsedXlsxWorkbook, sheet: ParsedXlsxSheet, e
       ];
     for (const comparison of comparisons) {
       const controlCell = cellAt(sheet, cell.row, comparison.column);
-      if (!controlCell || controlCell.value === null || controlCell.value.trim() === '') continue;
+      if (!controlCell) continue;
+      if (controlCell.value === null || controlCell.value.trim() === '') {
+        if (controlCell.formula !== null) {
+          mismatchCount += 1;
+          flags.push({ code: 'recap_control_missing_cached_value', severity: 'blocking', period, sheetName: sheet.name, row: cell.row });
+        }
+        continue;
+      }
       let controlValue: number;
       try {
         controlValue = parseAmount(controlCell.value, `${sheet.name} control row ${cell.row}`).amountSen;
@@ -1026,8 +1070,10 @@ function categorize(direction: 'income' | 'expense', normalizedDescription: stri
 
 function detectTransferDirection(normalizedDescription: string, section: CashReportSectionKey): 'bca_to_cash' | 'cash_to_bca' | null {
   if (isBankAdminDescription(normalizedDescription)) return null;
-  const explicitBcaToCash = /(ke cash|dari rekening|tarik tunai|penarikan tunai|penarikan cash|penarikan kas|tarik cash|tarik kas|ambil cash|ambil uang)/.test(normalizedDescription);
-  const explicitCashToBca = /(ke rekening|ke bank|dari cash|dari kas|setor tunai|setoran tunai|setor ke bca|setor bca)/.test(normalizedDescription);
+  const hasBcaCashMovement = /(pemindahan|penarikan|tarik)/.test(normalizedDescription);
+  const hasCashBcaMovement = /(setor|pemindahan)/.test(normalizedDescription);
+  const explicitBcaToCash = hasBcaCashMovement && /(ke cash|dari rekening|tarik tunai|penarikan cash|tarik cash)/.test(normalizedDescription);
+  const explicitCashToBca = hasCashBcaMovement && /(ke rekening|ke bank|dari cash)/.test(normalizedDescription);
   if (explicitBcaToCash && (section === 'expense_bca' || section === 'income_cash')) return 'bca_to_cash';
   if (explicitCashToBca && (section === 'expense_cash' || section === 'income_bca')) return 'cash_to_bca';
   if ((explicitBcaToCash || explicitCashToBca) && (section === 'income_combined' || section === 'expense_combined')) return 'bca_to_cash';
@@ -1046,17 +1092,25 @@ function isBankAdminDescription(normalizedDescription: string): boolean {
 function formulaCoveredRows(formula: string | null): Set<number> {
   const rows = new Set<number>();
   if (!formula) return rows;
+  const maxRow = cashReportHistoryParserLimits.maxRowsPerSheet;
+  const validEndpoint = (raw: string): number => {
+    const row = Number(raw);
+    if (!Number.isSafeInteger(row) || row < 1 || row > maxRow) {
+      throw new Error(`Endpoint range formula berada di luar batas row parser (${maxRow}).`);
+    }
+    return row;
+  };
   const rangePattern = /\bF\$?(\d+)\s*:\s*F\$?(\d+)\b/gi;
   const consumed = new Set<string>();
   for (const match of formula.matchAll(rangePattern)) {
-    const start = Number(match[1]);
-    const end = Number(match[2]);
+    const start = validEndpoint(match[1]);
+    const end = validEndpoint(match[2]);
     for (let row = Math.min(start, end); row <= Math.max(start, end); row += 1) rows.add(row);
     consumed.add(match[0].toLowerCase());
   }
   let withoutRanges = formula;
   for (const text of consumed) withoutRanges = withoutRanges.replace(new RegExp(escapeRegExp(text), 'i'), '');
-  for (const match of withoutRanges.matchAll(/\bF\$?(\d+)\b/gi)) rows.add(Number(match[1]));
+  for (const match of withoutRanges.matchAll(/\bF\$?(\d+)\b/gi)) rows.add(validEndpoint(match[1]));
   return rows;
 }
 

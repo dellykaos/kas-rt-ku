@@ -84,7 +84,7 @@ function createZip(entries: readonly ZipEntryInput[]): Buffer {
   return Buffer.concat([...localParts, ...centralParts, end]);
 }
 
-function workbookXml(sheetXml: string, options: { sharedStrings?: readonly string[]; sheetCount?: number; externalSheetRelationship?: boolean; worksheetRelationships?: string } = {}): Buffer {
+function workbookXml(sheetXml: string, options: { sharedStrings?: readonly string[]; sheetCount?: number; externalSheetRelationship?: boolean; worksheetRelationships?: string; additionalSheetXml?: readonly string[] } = {}): Buffer {
   const sharedStrings = options.sharedStrings ?? ['PAIDTOKEN', 'FILLTOKEN'];
   const sheetCount = options.sheetCount ?? 1;
   const sheets = Array.from({ length: sheetCount }, (_, index) => `<sheet name="Sheet${index + 1}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`).join('');
@@ -104,7 +104,7 @@ function workbookXml(sheetXml: string, options: { sharedStrings?: readonly strin
     ...(options.worksheetRelationships ? [{ name: 'xl/worksheets/_rels/sheet1.xml.rels', data: options.worksheetRelationships }] : []),
     ...Array.from({ length: sheetCount - 1 }, (_, index) => ({
       name: `xl/worksheets/sheet${index + 2}.xml`,
-      data: '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>'
+      data: options.additionalSheetXml?.[index] ?? '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>'
     }))
   ]);
 }
@@ -183,6 +183,14 @@ describe('parser XLSX impor historis', () => {
     const sheet = '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row></sheetData></worksheet>';
     await expect(parseXlsxWorkbookBuffer(workbookXml(sheet), 'limit.xlsx', { maxXmlCells: 1 })).rejects.toThrow(/cell XML/i);
     await expect(parseXlsxWorkbookBuffer(workbookXml(sheet), 'limit.xlsx', { maxMeaningfulCells: 1 })).rejects.toThrow(/sel bermakna/i);
+  });
+
+  it('menegakkan batas sel bermakna kumulatif lintas sheet walaupun tiap sheet di bawah limit per-sheet', async () => {
+    const twoCells = '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row></sheetData></worksheet>';
+    const archive = workbookXml(twoCells, { sheetCount: 2, additionalSheetXml: [twoCells] });
+    await expect(parseXlsxWorkbookBuffer(archive, 'per-sheet-pass.xlsx', { maxMeaningfulCells: 100, maxMeaningfulCellsPerSheet: 2 })).resolves.toMatchObject({ path: 'per-sheet-pass.xlsx' });
+    await expect(parseXlsxWorkbookBuffer(archive, 'workbook-limit.xlsx', { maxMeaningfulCells: 3, maxMeaningfulCellsPerSheet: 2 })).rejects.toThrow(/sel bermakna/i);
+    await expect(parseXlsxWorkbookBuffer(archive, 'sheet-limit.xlsx', { maxMeaningfulCells: 100, maxMeaningfulCellsPerSheet: 1 })).rejects.toThrow(/sel bermakna/i);
   });
 
   it('menolak XML malformed', async () => {

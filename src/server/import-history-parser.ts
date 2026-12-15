@@ -18,6 +18,7 @@ export type ImportHistoryParserLimits = {
   maxFormulaChars: number;
   maxXmlCells: number;
   maxMeaningfulCells: number;
+  maxMeaningfulCellsPerSheet?: number;
   maxMergedRangesPerSheet?: number;
   allowPassiveExternalHyperlinks?: boolean;
 };
@@ -97,13 +98,18 @@ export async function parseXlsxWorkbookBuffer(
     }
 
     const sheets: ParsedXlsxSheet[] = [];
+    let meaningfulCells = 0;
     for (const [index, spec] of sheetSpecs.entries()) {
       const entry = entries.get(spec.path);
       if (!entry) {
         throw new Error(`Worksheet ${spec.name} tidak ditemukan dalam archive.`);
       }
       const sheet = parseWorksheet(entry, spec.name, index + 1, sharedStrings, styles, limits);
-      if (sheet.cells.length > limits.maxMeaningfulCells) {
+      if (limits.maxMeaningfulCellsPerSheet !== undefined && sheet.cells.length > limits.maxMeaningfulCellsPerSheet) {
+        throw new Error('Jumlah sel bermakna per sheet melebihi batas parser.');
+      }
+      meaningfulCells += sheet.cells.length;
+      if (meaningfulCells > limits.maxMeaningfulCells) {
         throw new Error('Jumlah sel bermakna melebihi batas parser.');
       }
       sheets.push(sheet);
