@@ -358,6 +358,25 @@ describe('normalisasi dry-run laporan kas historis', () => {
     expect(period(result, '2024-06').reconciliation.legacy_combined).toMatchObject({ status: 'pass' });
   });
 
+  it('menjaga placeholder legacy transfer-like bernominal kosong sebagai rejected, bukan conflict ambiguous', () => {
+    const sheet = legacySheet('Juni', 1, {
+      income: [{ description: '5/5 Pemindahan uang fiktif', amountSen: 1000000 }]
+    });
+    const transferCell = sheet.cells.find((entry) => entry.value === '5/5 Pemindahan uang fiktif')!;
+    const amount = sheet.cells.find((entry) => entry.row === transferCell.row && entry.column === 6)!;
+    amount.value = '';
+    const result = analyzeCashReportHistory({
+      workbooks: [{ workbook: workbook([sheet]), year: 2024 }],
+      categoryManifest: manifest
+    });
+    const row = result.rows.find((entry) => entry.provenance.row === transferCell.row)!;
+    expect(row.amountSen).toBeNull();
+    expect(row.disposition).toBe('rejected');
+    expect(row.rejectionReason).toBe('missing_amount');
+    expect(row.flags.some((flag) => flag.code === 'legacy_transfer_ambiguous')).toBe(false);
+    expect(result.counts.ambiguousTransferRows).toBe(0);
+  });
+
   it('menghitung placeholder legacy bernominal kosong sebagai source row rejected tanpa mengubah nominal atau rekonsiliasi', () => {
     const baseline = analyzeCashReportHistory({
       workbooks: [{ workbook: workbook([legacySheet('Mei', 1)]), year: 2024 }],

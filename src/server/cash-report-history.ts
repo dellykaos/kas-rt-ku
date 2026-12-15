@@ -541,7 +541,7 @@ function extractLegacySheet(
     ...extractTransactionRows(workbook, sheet, period, 'legacy_combined', cutoffDay, expenseSpec, manifest)
   ];
   for (const row of rows) {
-    if (row.transferLike) {
+    if (row.transferLike && row.disposition !== 'rejected') {
       row.flags.push({ code: 'legacy_transfer_ambiguous', severity: 'hold', period, account: 'legacy_combined', sheetName: sheet.name, row: row.provenance.row });
       row.disposition = 'conflict';
     }
