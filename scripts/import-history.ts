@@ -318,7 +318,7 @@ function repositoryRoot(): string {
   return dirname(dirname(fileURLToPath(import.meta.url)));
 }
 
-function assertOutsideRepository(path: string, label: string): void {
+export function assertOutsideRepository(path: string, label: string): void {
   const root = repositoryRoot();
   const rel = relative(root, path);
   if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) {
@@ -334,7 +334,7 @@ export function resolvePrivateInputFile(path: string, label: string): string {
   return realpathSync(resolved);
 }
 
-function assertPrivateOutputPath(path: string, label: string): void {
+export function assertPrivateOutputPath(path: string, label: string): void {
   rejectExistingPath(path, label);
   assertOutsideRepository(path, label);
   const parent = dirname(path);
@@ -355,13 +355,13 @@ function rejectExistingPath(path: string, label: string): void {
   }
 }
 
-function assertPrivateFilePermissions(path: string, label: string): void {
+export function assertPrivateFilePermissions(path: string, label: string): void {
   if ((statSync(path).mode & 0o077) !== 0) {
     throw new Error(`${label} harus memakai permission privat 600/700 tanpa akses group/other.`);
   }
 }
 
-function writePrivateManifest(path: string, payload: unknown): void {
+export function writePrivateManifest(path: string, payload: unknown): void {
   const directory = dirname(path);
   const temporaryPath = join(directory, `.${basename(path)}.${process.pid}.tmp`);
   try {

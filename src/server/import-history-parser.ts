@@ -18,6 +18,8 @@ export type ImportHistoryParserLimits = {
   maxFormulaChars: number;
   maxXmlCells: number;
   maxMeaningfulCells: number;
+  maxMergedRangesPerSheet?: number;
+  allowPassiveExternalHyperlinks?: boolean;
 };
 
 export const defaultImportHistoryParserLimits: ImportHistoryParserLimits = {
@@ -33,7 +35,9 @@ export const defaultImportHistoryParserLimits: ImportHistoryParserLimits = {
   maxStringChars: 1_024,
   maxFormulaChars: 512,
   maxXmlCells: 400_000,
-  maxMeaningfulCells: 20_000
+  maxMeaningfulCells: 20_000,
+  maxMergedRangesPerSheet: 256,
+  allowPassiveExternalHyperlinks: false
 };
 
 type ZipEntryData = {
@@ -79,7 +83,7 @@ export async function parseXlsxWorkbookBuffer(
         assertSafeXml(entry.data.toString('utf8'), name);
       }
       if (name.endsWith('.rels')) {
-        assertNoExternalRelationships(parseXml(entry.data.toString('utf8'), name), name);
+        assertNoExternalRelationships(parseXml(entry.data.toString('utf8'), name), name, limits.allowPassiveExternalHyperlinks === true);
       }
     }
 
@@ -93,15 +97,13 @@ export async function parseXlsxWorkbookBuffer(
     }
 
     const sheets: ParsedXlsxSheet[] = [];
-    let meaningfulCells = 0;
     for (const [index, spec] of sheetSpecs.entries()) {
       const entry = entries.get(spec.path);
       if (!entry) {
         throw new Error(`Worksheet ${spec.name} tidak ditemukan dalam archive.`);
       }
       const sheet = parseWorksheet(entry, spec.name, index + 1, sharedStrings, styles, limits);
-      meaningfulCells += sheet.cells.length;
-      if (meaningfulCells > limits.maxMeaningfulCells) {
+      if (sheet.cells.length > limits.maxMeaningfulCells) {
         throw new Error('Jumlah sel bermakna melebihi batas parser.');
       }
       sheets.push(sheet);
@@ -209,12 +211,13 @@ function assertSafeXml(xml: string, name: string): void {
 }
 
 
-function assertNoExternalRelationships(parsed: unknown, name: string): void {
+function assertNoExternalRelationships(parsed: unknown, name: string, allowPassiveExternalHyperlinks: boolean): void {
   const relationships = asArray(objectAt(objectAt(parsed).Relationships).Relationship);
   for (const relationship of relationships) {
-    if ((attr(relationship, 'TargetMode') ?? '').toLowerCase() === 'external') {
-      throw new Error(`Relationship eksternal ditolak pada ${name}.`);
-    }
+    if ((attr(relationship, 'TargetMode') ?? '').toLowerCase() !== 'external') continue;
+    const type = (attr(relationship, 'Type') ?? '').toLowerCase();
+    if (allowPassiveExternalHyperlinks && type.endsWith('/hyperlink')) continue;
+    throw new Error(`Relationship eksternal ditolak pada ${name}.`);
   }
 }
 
@@ -319,6 +322,8 @@ function parseWorksheet(
 ): ParsedXlsxSheet {
   const parsed = parseXml(entry.data.toString('utf8'), `worksheet ${sheetName}`);
   const worksheet = objectAt(parsed).worksheet;
+  const mergeCount = asArray(objectAt(objectAt(worksheet).mergeCells).mergeCell).length;
+  if (mergeCount > (limits.maxMergedRangesPerSheet ?? 256)) throw new Error(`Jumlah merged ranges pada sheet ${sheetName} melebihi batas parser.`);
   const rows = asArray(objectAt(objectAt(worksheet).sheetData).row);
   if (rows.length > limits.maxRowsPerSheet) throw new Error(`Jumlah row XML pada sheet ${sheetName} melebihi batas parser.`);
   const cells: ParsedXlsxCell[] = [];

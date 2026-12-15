@@ -1,0 +1,164 @@
+{
+  "version": "t1-approved-2026-12-15",
+  "privacy": "keyword rules only; row-level classification manifest with source references remains private in T2",
+  "preprocessing": [
+    "trim",
+    "lowercase",
+    "collapse whitespace"
+  ],
+  "priority": [
+    "internal_transfer",
+    "electricity",
+    "rw_rt_fee",
+    "security",
+    "cleaning",
+    "utilities",
+    "bank_admin",
+    "community_event",
+    "social_gift",
+    "other_expense"
+  ],
+  "expense_categories": {
+    "electricity": {
+      "label_id": "Listrik/token",
+      "keywords": [
+        "listrik",
+        "token"
+      ],
+      "row_count_nonzero_valid": 42
+    },
+    "security": {
+      "label_id": "Security",
+      "keywords": [
+        "security",
+        "satpam"
+      ],
+      "row_count_nonzero_valid": 85
+    },
+    "cleaning": {
+      "label_id": "Kebersihan",
+      "keywords": [
+        "kebersihan",
+        "cleaning"
+      ],
+      "row_count_nonzero_valid": 4
+    },
+    "utilities": {
+      "label_id": "Utilitas/air/sampah",
+      "keywords": [
+        "air",
+        "sampah"
+      ],
+      "row_count_nonzero_valid": 45
+    },
+    "bank_admin": {
+      "label_id": "Biaya bank/admin",
+      "keywords": [
+        "biaya admin",
+        "biaya transfer",
+        "admin bank",
+        "admin rekening",
+        "biaya rekening"
+      ],
+      "row_count_nonzero_valid": 54
+    },
+    "rw_rt_fee": {
+      "label_id": "Iuran RW/RT",
+      "keywords": [
+        "iuran rw",
+        "iuran rt"
+      ],
+      "row_count_nonzero_valid": 3
+    },
+    "community_event": {
+      "label_id": "Acara/program warga",
+      "keywords": [
+        "agustusan",
+        "17 agustus",
+        "takjil",
+        "posyandu",
+        "karnaval",
+        "acara"
+      ],
+      "row_count_nonzero_valid": 9
+    },
+    "social_gift": {
+      "label_id": "Tanda kasih/sosial",
+      "keywords": [
+        "tanda kasih",
+        "melahirkan",
+        "meninggal",
+        "sakit",
+        "parsel",
+        "kue",
+        "dukungan",
+        "sosial"
+      ],
+      "row_count_nonzero_valid": 12
+    },
+    "other_expense": {
+      "label_id": "Pengeluaran lain",
+      "keywords": [],
+      "fallback": true,
+      "row_count_nonzero_valid": 242,
+      "dry_run_review_required": true
+    }
+  },
+  "income_categories": {
+    "dues_aggregate": {
+      "label_id": "Iuran warga agregat",
+      "keywords": [
+        "iuran warga",
+        "penambahan iuran",
+        "rapel",
+        "iuran kav",
+        "iuran rumah"
+      ],
+      "row_count_nonzero_valid": 76
+    },
+    "program_contribution": {
+      "label_id": "Iuran program/kegiatan",
+      "keywords": [
+        "iuran (selain pola dues_aggregate)"
+      ],
+      "row_count_nonzero_valid": 8
+    },
+    "bank_interest": {
+      "label_id": "Bunga/jasa bank",
+      "keywords": [
+        "bunga",
+        "interest"
+      ],
+      "row_count_nonzero_valid": 25
+    },
+    "refund_or_correction": {
+      "label_id": "Refund/koreksi pemasukan",
+      "keywords": [
+        "pengembalian",
+        "salah transfer"
+      ],
+      "row_count_nonzero_valid": 1
+    },
+    "other_income": {
+      "label_id": "Pemasukan lain",
+      "keywords": [],
+      "fallback": true,
+      "row_count_nonzero_valid": 27,
+      "dry_run_review_required": true
+    }
+  },
+  "internal_transfer": {
+    "source_row_count_nonzero_valid": 46,
+    "paired_rows": 40,
+    "unmatched_rows": 6
+  },
+  "excluded_keys": {
+    "parking": "not observed in valid workbook rows; do not register unless future evidence appears",
+    "koreksi_saldo": "running-book-only category, never a target for historical import"
+  },
+  "notes": [
+    "source_category_key is historical-storage only",
+    "do not insert these categories into running cash expense_categories",
+    "display mapping to five running categories is out of MVP"
+  ]
+}
