@@ -28,6 +28,7 @@ function AccountSecurityPanel({ demoMode, onSessionExpired, title }: AccountSecu
   const [success, setSuccess] = useState('');
   const [pending, setPending] = useState(false);
   const [invalidField, setInvalidField] = useState<InvalidField>(null);
+  const [confirmInvalid, setConfirmInvalid] = useState(false);
   const [focusRequest, setFocusRequest] = useState<{ target: FocusTarget; id: number } | null>(null);
   const pendingRef = useRef(false);
   const focusRequestIdRef = useRef(0);
@@ -68,10 +69,12 @@ function AccountSecurityPanel({ demoMode, onSessionExpired, title }: AccountSecu
     setError('');
     setSuccess('');
     setInvalidField(null);
+    setConfirmInvalid(false);
 
     if (values.next !== values.confirm) {
       setError('Konfirmasi passphrase tidak sama.');
       setInvalidField('new');
+      setConfirmInvalid(true);
       requestFocus('new');
       return;
     }
@@ -87,7 +90,7 @@ function AccountSecurityPanel({ demoMode, onSessionExpired, title }: AccountSecu
           newPassphrase: values.next
         })
       });
-      setSuccess('Passphrase sudah diganti. Semua perangkat lain sudah dikeluarkan.');
+      setSuccess('Passphrase sudah diganti. Perangkat lain yang masuk dengan akun ini sudah dikeluarkan.');
       requestFocus('button');
     } catch (caught) {
       const apiError = caught instanceof ApiError ? caught : null;
@@ -116,7 +119,7 @@ function AccountSecurityPanel({ demoMode, onSessionExpired, title }: AccountSecu
         <p className="account-security__note">Ganti passphrase tidak tersedia di mode demo.</p>
       ) : (
         <>
-          <p className="field-help">Ganti passphrase bendahara. Perangkat lain yang sedang masuk akan dikeluarkan, perangkat ini tetap masuk.</p>
+          <p className="field-help">Ganti passphrase akun Anda. Perangkat lain yang sedang masuk dengan akun ini akan dikeluarkan, perangkat ini tetap masuk.</p>
           <form onSubmit={submit}>
             <div className="field field--current">
               <label htmlFor="current_passphrase">Passphrase saat ini</label>
@@ -160,6 +163,8 @@ function AccountSecurityPanel({ demoMode, onSessionExpired, title }: AccountSecu
                   value={form.confirm}
                   onChange={(event) => update('confirm', event.target.value)}
                   disabled={pending}
+                  aria-invalid={confirmInvalid ? 'true' : undefined}
+                  aria-errormessage={confirmInvalid ? 'account-security-error' : undefined}
                   required
                 />
               </div>
