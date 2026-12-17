@@ -29,11 +29,11 @@ async function setupUser(app: ReturnType<typeof createApp>, passphrase = oldPass
   return extractSessionCookie(setup);
 }
 
-async function login(app: ReturnType<typeof createApp>, passphrase: string) {
+async function login(app: ReturnType<typeof createApp>, passphrase: string, username = 'bendahara') {
   return app.request('/api/auth/login', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ passphrase })
+    body: JSON.stringify({ username, passphrase })
   });
 }
 
@@ -98,6 +98,41 @@ describe('ganti passphrase bendahara', () => {
     expect(oldLogin.status).toBe(401);
     const newLogin = await login(app, newPassphrase);
     expect(newLogin.status).toBe(200);
+
+    close();
+  }, 20000);
+
+  it('hanya mencabut sesi user yang mengganti passphrase; sesi dan login Bendahara tidak tersentuh', async () => {
+    const { app, db, close } = makeApp();
+    const bendaharaCookie = await setupUser(app);
+    const rtOldPassphrase = 'passphrase-rt-fiktif-lama';
+    const rtNewPassphrase = 'passphrase-rt-fiktif-baru';
+    const rtHash = await argon2.hash(rtOldPassphrase, { type: argon2.argon2id });
+    db.insert(users).values({
+      username: 'rt.fiktif',
+      passphraseHash: rtHash,
+      displayName: 'RT Fiktif',
+      role: 'rt',
+      isActive: true,
+      authVersion: 1,
+      createdAt: new Date().toISOString()
+    }).run();
+    const rtLogin = await login(app, rtOldPassphrase, 'rt.fiktif');
+    expect(rtLogin.status).toBe(200);
+    const rtOldCookie = extractSessionCookie(rtLogin);
+
+    const changed = await changePassphrase(app, rtOldCookie, {
+      currentPassphrase: rtOldPassphrase,
+      newPassphrase: rtNewPassphrase
+    });
+    expect(changed.status).toBe(200);
+    const rtNewCookie = extractSessionCookie(changed);
+
+    expect(await sessionStatus(app, rtOldCookie)).toBe(401);
+    expect(await sessionStatus(app, rtNewCookie)).toBe(200);
+    expect(await sessionStatus(app, bendaharaCookie)).toBe(200);
+    const bendaharaLogin = await login(app, oldPassphrase);
+    expect(bendaharaLogin.status).toBe(200);
 
     close();
   }, 20000);
