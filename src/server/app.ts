@@ -36,13 +36,16 @@ import {
 import { buildMonthlyReportFromDb } from './monthly-report-service.js';
 import { validatePassphrase } from './auth/passphrase-policy.js';
 import { accessAllowsRole, policyFor } from './auth/access-policy.js';
-import { canonicalUsername, createUserAccount, findUserByUsername, patchUserAccount, resetUserPassphrase, serializeUser} from './auth/users.js';
+import { createAttemptLimiter } from './auth/attempt-limiter.js';
+import { canonicalUsername, createUserAccount, findUserByUsername, patchUserAccount, resetUserPassphrase, serializeUser, validateUsername } from './auth/users.js';
 
 const sessionCookieName = 'kasrt_session';
 const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
 const loginWindowMs = 60_000;
 const loginUsernameMaxAttempts = 5;
 const loginIpMaxAttempts = 30;
+const throttleMaxKeys = 10_000;
+const maxLoginRequestBytes = 16 * 1024;
 const dummyPassphraseHash = '$argon2id$v=19$m=65536,t=3,p=4$3Xsx/7PnZjcERr14bWTGSQ$FAIm9u2RB/mambseg6UnXrH66QzDXHaYVU9s3/wurYA';
 
 type UserRow = typeof users.$inferSelect;
@@ -64,38 +67,21 @@ export function createApp({ db, clientRoot, now }: { db: AppDatabase; clientRoot
 export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
   const now = options.now ?? (() => new Date());
   const api = new Hono<{ Variables: Variables }>();
-  const loginAttemptsByIp = new Map<string, number[]>();
-  const loginAttemptsByUsername = new Map<string, number[]>();
-  const passphraseAttempts = new Map<string, number[]>();
-  const pruneAttempts = (attempts: number[], nowMs: number) => attempts.filter((time) => nowMs - time < loginWindowMs);
-  const attemptsFor = (map: Map<string, number[]>, key: string, nowMs: number) => {
-    const attempts = pruneAttempts(map.get(key) ?? [], nowMs);
-    map.set(key, attempts);
-    return attempts;
-  };
-  const loginAttemptLimited = (usernameKey: string, ipKey: string): boolean => {
-    const nowMs = Date.now();
-    return attemptsFor(loginAttemptsByUsername, usernameKey, nowMs).length >= loginUsernameMaxAttempts
-      || attemptsFor(loginAttemptsByIp, ipKey, nowMs).length >= loginIpMaxAttempts;
-  };
-  const recordLoginFailure = (usernameKey: string, ipKey: string): void => {
-    const nowMs = Date.now();
-    if (loginAttemptsByUsername.size > 1000) loginAttemptsByUsername.clear();
-    if (loginAttemptsByIp.size > 1000) loginAttemptsByIp.clear();
-    attemptsFor(loginAttemptsByUsername, usernameKey, nowMs).push(nowMs);
-    attemptsFor(loginAttemptsByIp, ipKey, nowMs).push(nowMs);
-  };
-  const passphraseAttemptLimited = (key: string): boolean => {
-    return attemptsFor(passphraseAttempts, key, Date.now()).length >= loginUsernameMaxAttempts;
-  };
-  const recordPassphraseFailure = (key: string): void => {
-    const nowMs = Date.now();
-    if (passphraseAttempts.size > 1000) passphraseAttempts.clear();
-    attemptsFor(passphraseAttempts, key, nowMs).push(nowMs);
-  };
-  const clearPassphraseFailures = (key: string): void => {
-    passphraseAttempts.delete(key);
-  };
+  const loginAttemptsByIp = createAttemptLimiter({
+    windowMs: loginWindowMs,
+    maxAttempts: loginIpMaxAttempts,
+    maxKeys: throttleMaxKeys
+  });
+  const loginAttemptsByUsername = createAttemptLimiter({
+    windowMs: loginWindowMs,
+    maxAttempts: loginUsernameMaxAttempts,
+    maxKeys: throttleMaxKeys
+  });
+  const passphraseAttempts = createAttemptLimiter({
+    windowMs: loginWindowMs,
+    maxAttempts: loginUsernameMaxAttempts,
+    maxKeys: throttleMaxKeys
+  });
 
   api.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
@@ -164,13 +150,27 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
   });
 
   api.post('/auth/login', async (c) => {
-    const body = await parseJson(c.req.raw);
+    let body: Record<string, unknown>;
+    try {
+      body = parseJsonBuffer(await readLimitedRequestBody(c.req.raw, maxLoginRequestBytes));
+    } catch (error) {
+      if (error instanceof RequestTooLargeError) {
+        return c.json({ error: 'Permintaan terlalu besar.' }, 413);
+      }
+      throw error;
+    }
     const username = canonicalUsername(typeof body.username === 'string' ? body.username : 'bendahara');
     const passphrase = typeof body.passphrase === 'string' ? body.passphrase : '';
     const usernameKey = `u:${username}`;
     const ipKey = clientKey(c);
-    if (loginAttemptLimited(usernameKey, ipKey)) {
+    const usernameFormatInvalid = validateUsername(username) !== null;
+    if (loginAttemptsByIp.isLimited(ipKey)
+      || (!usernameFormatInvalid && loginAttemptsByUsername.isLimited(usernameKey))) {
       return c.json({ error: 'Terlalu banyak percobaan masuk. Coba lagi satu menit kemudian.' }, 429);
+    }
+    if (usernameFormatInvalid) {
+      loginAttemptsByIp.record(ipKey);
+      return c.json({ error: 'Username atau passphrase salah.' }, 401);
     }
 
     const user = username ? findUserByUsername(db, username) : null;
@@ -182,7 +182,8 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       passphraseMatches = false;
     }
     if (!user || !user.isActive || !passphraseMatches) {
-      recordLoginFailure(usernameKey, ipKey);
+      loginAttemptsByUsername.record(usernameKey);
+      loginAttemptsByIp.record(ipKey);
       return c.json({ error: 'Username atau passphrase salah.' }, 401);
     }
 
@@ -199,9 +200,11 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       return true;
     }, { behavior: 'immediate' });
     if (!sessionAccepted) {
-      recordLoginFailure(usernameKey, ipKey);
+      loginAttemptsByUsername.record(usernameKey);
+      loginAttemptsByIp.record(ipKey);
       return c.json({ error: 'Username atau passphrase salah.' }, 401);
     }
+    loginAttemptsByUsername.clear(usernameKey);
     setSessionCookie(c, session.token);
     return c.json({ ok: true });
   });
@@ -219,7 +222,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
     }
     const user = c.get('user');
     const passphraseThrottleKey = `${user.id}|${clientKey(c)}`;
-    if (passphraseAttemptLimited(passphraseThrottleKey)) {
+    if (passphraseAttempts.isLimited(passphraseThrottleKey)) {
       return c.json({ error: 'Terlalu banyak percobaan ganti passphrase. Coba lagi satu menit kemudian.' }, 429);
     }
 
@@ -240,7 +243,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
       return c.json({ error: 'Passphrase tidak dapat diganti. Coba lagi.' }, 500);
     }
     if (!currentMatches) {
-      recordPassphraseFailure(passphraseThrottleKey);
+      passphraseAttempts.record(passphraseThrottleKey);
       return c.json({ error: 'Passphrase saat ini salah.', field: 'current' }, 400);
     }
     if (newPassphrase === currentPassphrase) {
@@ -294,7 +297,7 @@ export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
     if (rotation === 'conflict') {
       return c.json({ error: 'Passphrase sedang diubah di perangkat lain. Muat ulang lalu coba lagi.' }, 409);
     }
-    clearPassphraseFailures(passphraseThrottleKey);
+    passphraseAttempts.clear(passphraseThrottleKey);
     setSessionCookie(c, session.token);
     return c.json({ ok: true });
   });
@@ -2228,10 +2231,21 @@ function isTrustedProxy(remoteAddress: string): boolean {
     .includes(remoteAddress);
 }
 
+function objectBodyOrEmpty(body: unknown): Record<string, unknown> {
+  return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
+}
+
+function parseJsonBuffer(buffer: Buffer): Record<string, unknown> {
+  try {
+    return objectBodyOrEmpty(JSON.parse(buffer.toString('utf8')));
+  } catch {
+    return {};
+  }
+}
+
 async function parseJson(request: Request): Promise<Record<string, unknown>> {
   try {
-    const body: unknown = await request.json();
-    return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
+    return objectBodyOrEmpty(await request.json());
   } catch {
     return {};
   }
