@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import argon2 from 'argon2';
 import { createApp } from './app.js';
 import { createDatabase } from './db/index.js';
 import { bankImports, bankTxMatches, householdImportBatches, householdMonthlyHistory, householdStatusChanges, paymentAllocations, payments, settings, users, waReminders } from './db/schema.js';
@@ -130,6 +131,215 @@ describe('autentikasi bendahara', () => {
     expect(limited.status).toBe(429);
 
     close();
+  }, 15000);
+
+  it('menolak body login di atas 16 KB dengan 413 sebelum verifikasi argon2', async () => {
+    const { app, close } = makeApp();
+    await app.request('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: 'passphrase-rt-1' })
+    });
+    const mutableArgon2 = argon2 as unknown as { verify: (hash: string, password: string) => Promise<boolean> };
+    const originalVerify = mutableArgon2.verify;
+    let verifyCalls = 0;
+    mutableArgon2.verify = async (hash: string, password: string) => {
+      verifyCalls += 1;
+      return originalVerify(hash, password);
+    };
+
+    try {
+      const response = await app.request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: 'bendahara', passphrase: 'x'.repeat(17 * 1024) })
+      });
+
+      expect(response.status).toBe(413);
+      expect(await response.json()).toEqual({ error: 'Permintaan terlalu besar.' });
+      expect(verifyCalls).toBe(0);
+    } finally {
+      mutableArgon2.verify = originalVerify;
+      close();
+    }
+  });
+
+  it('username dengan format tidak valid dijawab generik, dihitung bucket IP, dan tidak memverifikasi argon2', async () => {
+    const { app, close } = makeApp();
+    await app.request('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: 'passphrase-rt-1' })
+    });
+    const mutableArgon2 = argon2 as unknown as { verify: (hash: string, password: string) => Promise<boolean> };
+    const originalVerify = mutableArgon2.verify;
+    let verifyCalls = 0;
+    mutableArgon2.verify = async (hash: string, password: string) => {
+      verifyCalls += 1;
+      return originalVerify(hash, password);
+    };
+    const loginBody = (username: string, passphrase = 'salah-total') => JSON.stringify({ username, passphrase });
+
+    try {
+      for (const username of ['a'.repeat(33), 'a'.repeat(10_000), 'ab']) {
+        const response = await app.request('/api/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: loginBody(username)
+        });
+        expect(response.status).toBe(401);
+        expect(await response.json()).toEqual({ error: 'Username atau passphrase salah.' });
+      }
+      for (let attempt = 3; attempt < 30; attempt += 1) {
+        const response = await app.request('/api/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: loginBody('ab')
+        });
+        expect(response.status).toBe(401);
+      }
+
+      const limited = await app.request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: loginBody('bendahara', 'passphrase-rt-1')
+      });
+      expect(limited.status).toBe(429);
+      expect(await limited.json()).toEqual({ error: 'Terlalu banyak percobaan masuk. Coba lagi satu menit kemudian.' });
+      expect(verifyCalls).toBe(0);
+    } finally {
+      mutableArgon2.verify = originalVerify;
+      close();
+    }
+  });
+
+  it('menutup target baru dengan 429 saat bucket username dan IP sama-sama jenuh', async () => {
+    const database = createDatabase(':memory:');
+    const app = createApp({ db: database.db, throttleMaxKeys: 1 });
+    await app.request('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: 'passphrase-rt-1' })
+    });
+    const fillerEnv = {
+      incoming: {
+        socket: {
+          remoteAddress: '192.0.2.10',
+          remotePort: 41000,
+          remoteFamily: 'IPv4'
+        }
+      }
+    };
+    const newIpEnv = {
+      incoming: {
+        socket: {
+          remoteAddress: '198.51.100.20',
+          remotePort: 41001,
+          remoteFamily: 'IPv4'
+        }
+      }
+    };
+    const filler = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'fiktif0001', passphrase: 'salah-total' })
+    }, fillerEnv);
+    expect(filler.status).toBe(401);
+
+    const mutableArgon2 = argon2 as unknown as { verify: (hash: string, password: string) => Promise<boolean> };
+    const originalVerify = mutableArgon2.verify;
+    let verifyCalls = 0;
+    mutableArgon2.verify = async (hash: string, password: string) => {
+      verifyCalls += 1;
+      return originalVerify(hash, password);
+    };
+
+    try {
+      for (const env of [fillerEnv, newIpEnv]) {
+        const target = await app.request('/api/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ username: 'bendahara', passphrase: 'passphrase-rt-1' })
+        }, env);
+        expect(target.status).toBe(429);
+        expect(await target.json()).toEqual({ error: 'Terlalu banyak percobaan masuk. Coba lagi satu menit kemudian.' });
+      }
+      expect(verifyCalls).toBe(0);
+    } finally {
+      mutableArgon2.verify = originalVerify;
+      database.close();
+    }
+  }, 15000);
+
+  it('login sukses membersihkan penghitung throttle username', async () => {
+    const { app, close } = makeApp();
+    await app.request('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: 'passphrase-rt-1' })
+    });
+    const loginBody = (passphrase: string) => JSON.stringify({ username: 'bendahara', passphrase });
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const wrong = await app.request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: loginBody('salah-total')
+      });
+      expect(wrong.status).toBe(401);
+    }
+    const success = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: loginBody('passphrase-rt-1')
+    });
+    expect(success.status).toBe(200);
+
+    const wrongAfterSuccess = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: loginBody('salah-total')
+    });
+    expect(wrongAfterSuccess.status).toBe(401);
+    const stillAllowed = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: loginBody('passphrase-rt-1')
+    });
+    expect(stillAllowed.status).toBe(200);
+
+    close();
+  }, 15000);
+
+  it('username valid yang tidak ada tetap diverifikasi ke hash dummy', async () => {
+    const { app, close } = makeApp();
+    await app.request('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: 'passphrase-rt-1' })
+    });
+    const mutableArgon2 = argon2 as unknown as { verify: (hash: string, password: string) => Promise<boolean> };
+    const originalVerify = mutableArgon2.verify;
+    let verifyCalls = 0;
+    mutableArgon2.verify = async (hash: string, password: string) => {
+      verifyCalls += 1;
+      return originalVerify(hash, password);
+    };
+
+    try {
+      const response = await app.request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: 'tidak-ada', passphrase: 'salah-total' })
+      });
+
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: 'Username atau passphrase salah.' });
+      expect(verifyCalls).toBe(1);
+    } finally {
+      mutableArgon2.verify = originalVerify;
+      close();
+    }
   }, 15000);
 
   it('membatasi login setelah 5 percobaan per menit', async () => {
