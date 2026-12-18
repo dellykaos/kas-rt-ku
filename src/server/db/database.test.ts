@@ -255,10 +255,14 @@ describe('migrasi kas dari database M2', () => {
       expect(migratedUsers.find((row) => row.username === 'bendahara')).toMatchObject({ displayName: 'Bendahara', role: 'bendahara', isActive: true, authVersion: 1 });
       expect(migratedUsers.find((row) => row.username === 'cadangan')).toMatchObject({ displayName: 'cadangan', role: 'viewer', isActive: false, authVersion: 1 });
       expect(migrated.db.select().from(expenseCategories).all().map((row) => row.name)).toContain('Koreksi saldo');
+      const historicalTables = migrated.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'cash_report_%' ORDER BY name").all() as Array<{ name: string }>;
+      expect(historicalTables.map((row) => row.name)).toEqual(['cash_report_detail_rows', 'cash_report_import_batches', 'cash_report_period_accounts', 'cash_report_periods', 'cash_report_rows']);
+      expect(migrated.sqlite.prepare('SELECT count(*) AS count FROM cash_report_rows').get()).toEqual({ count: 0 });
       const backups = readdirSync(tempRoot).filter((name) => name.includes('.pre-migration-') && name.endsWith('.bak'));
       expect(backups).toHaveLength(1);
       const backup = new Database(join(tempRoot, backups[0]), { readonly: true });
       expect(backup.prepare('SELECT count(*) AS count FROM payments').get()).toEqual({ count: 1 });
+      expect(backup.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name LIKE 'cash_report_%'").get()).toEqual({ count: 0 });
       backup.close();
       migrated.close();
 

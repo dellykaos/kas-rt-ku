@@ -71,6 +71,13 @@
       "when": 1797266626124,
       "tag": "0009_grey_madripoor",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797358770389,
+      "tag": "0010_gorgeous_ezekiel_stane",
+      "breakpoints": true
     }
   ]
 }

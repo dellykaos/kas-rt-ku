@@ -34,6 +34,7 @@ import {
   updateReceipt
 } from './cash-book.js';
 import { buildMonthlyReportFromDb } from './monthly-report-service.js';
+import { getHistoricalCashReport, projectHistoricalCashReportForViewer } from './cash-report-history-service.js';
 import { validatePassphrase } from './auth/passphrase-policy.js';
 import { accessAllowsRole, policyFor } from './auth/access-policy.js';
 import { createAttemptLimiter } from './auth/attempt-limiter.js';
@@ -983,6 +984,19 @@ export function createApi(db: AppDatabase, options: { now?: () => Date; throttle
     } catch (error) {
       return monthlyReportErrorResponse(c, error);
     }
+  });
+
+  api.get('/reports/historical', (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const month = c.req.query('month') ?? '';
+    if (!isValidMonth(month)) {
+      return c.json({ error: 'Bulan laporan historis harus memakai format YYYY-MM.' }, 400);
+    }
+    const report = getHistoricalCashReport(db, month);
+    if (report.status === 'ready' && c.get('user').role === 'viewer') {
+      return c.json(projectHistoricalCashReportForViewer(report));
+    }
+    return c.json(report);
   });
 
   api.get('/expense-categories', (c) => {

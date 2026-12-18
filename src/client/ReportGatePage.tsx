@@ -3,6 +3,7 @@ import { api, ApiError, type MonthlyReportAccountSection, type MonthlyReportRead
 import type { ReportReadyForRole, ViewerMonthlyReportReady, ViewerReportAccount } from '../shared/monthly-report-projection.js';
 import { bookMonth, formatRupiah, isValidMonth } from '../shared/domain.js';
 import { formatReportDate, formatReportMonth, monthlyReportWhatsappSummary } from '../shared/monthly-report-view.js';
+import type { HistoricalCashReportReady, HistoricalCashReportResponse, HistoricalCashReportRow } from '../server/cash-report-history-service.js';
 
 function todayString(): string {
   const now = new Date();
@@ -40,13 +41,18 @@ function money(amountSen: number) {
 }
 
 type ReportResultForRole = MonthlyReportResult | ViewerMonthlyReportReady;
+type ReportPageResult = ReportResultForRole | HistoricalCashReportResponse;
 type ReportAccountForRole = MonthlyReportAccountSection | ViewerReportAccount;
+
+function isHistoricalReport(report: ReportPageResult): report is HistoricalCashReportResponse {
+  return 'source' in report && report.source === 'historical_workbook';
+}
 
 export default function ReportGatePage({ onOpenSettings, initialMonth, role }: { onOpenSettings: () => void; initialMonth?: string; role: UserRole }) {
   const [month, setMonth] = useState(() => initialMonth && isValidMonth(initialMonth) ? initialMonth : bookMonth(todayString()));
   const [place, setPlace] = useState('');
   const [debouncedPlace, setDebouncedPlace] = useState('');
-  const [report, setReport] = useState<ReportResultForRole | null>(null);
+  const [report, setReport] = useState<ReportPageResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [monthError, setMonthError] = useState('');
@@ -77,7 +83,10 @@ export default function ReportGatePage({ onOpenSettings, initialMonth, role }: {
         if (debouncedPlace) {
           query.set('place', debouncedPlace);
         }
-        const result = await api<ReportResultForRole>(`/api/reports/monthly?${query.toString()}`);
+        let result = await api<ReportPageResult>(`/api/reports/monthly?${query.toString()}`);
+        if (result.status === 'before_opening') {
+          result = await api<ReportPageResult>(`/api/reports/historical?${new URLSearchParams({ month }).toString()}`);
+        }
         if (!cancelled) {
           setReport(result);
         }
@@ -105,7 +114,7 @@ export default function ReportGatePage({ onOpenSettings, initialMonth, role }: {
   }
 
   async function copySummary() {
-    if (report?.status !== 'ready') {
+    if (report?.status !== 'ready' || isHistoricalReport(report)) {
       return;
     }
     setCopyPending(true);
@@ -125,7 +134,9 @@ export default function ReportGatePage({ onOpenSettings, initialMonth, role }: {
   if (place.trim()) {
     csvQuery.set('place', place.trim());
   }
-  const ready = isValidMonth(month) && report?.status === 'ready' ? report : null;
+  const reportIsHistorical = report ? isHistoricalReport(report) : false;
+  const ready = isValidMonth(month) && report?.status === 'ready' && !reportIsHistorical ? report as ReportReadyForRole : null;
+  const historicalReady = isValidMonth(month) && report?.status === 'ready' && reportIsHistorical ? report as HistoricalCashReportReady : null;
 
   return (
     <section className="page-section report-page" aria-labelledby="report-page-title">
@@ -160,6 +171,7 @@ export default function ReportGatePage({ onOpenSettings, initialMonth, role }: {
               maxLength={80}
               placeholder="Contoh: Kota Fiktif"
               onChange={(event) => updatePlace(event.target.value)}
+              disabled={reportIsHistorical}
             />
           </div>
           {ready && (
@@ -201,6 +213,14 @@ export default function ReportGatePage({ onOpenSettings, initialMonth, role }: {
         </div>
       )}
 
+      {!loading && !error && report?.status === 'unavailable' && (
+        <div className="empty-panel">
+          <span className="ledger-lines" aria-hidden="true" />
+          <h2>Data tidak tersedia</h2>
+          <p>{report.message} Laporan historis hanya mencakup workbook Mei 2024 sampai November 2026 dan tidak mengubah pembukuan berjalan.</p>
+        </div>
+      )}
+
       {!loading && !error && report?.status === 'before_opening' && (
         <div className="empty-panel">
           <span className="ledger-lines" aria-hidden="true" />
@@ -209,6 +229,7 @@ export default function ReportGatePage({ onOpenSettings, initialMonth, role }: {
         </div>
       )}
 
+      {!loading && !error && historicalReady && <HistoricalReportDocument report={historicalReady} />}
       {!loading && !error && ready && <MonthlyReportDocument report={ready} />}
     </section>
   );
@@ -253,6 +274,81 @@ function MonthlyReportDocument({ report }: { report: ReportReadyForRole }) {
         </div>
       </section>
     </article>
+  );
+}
+
+function HistoricalReportDocument({ report }: { report: HistoricalCashReportReady }) {
+  const monthName = formatReportMonth(report.month);
+  return (
+    <article className="report-document report-lapkeu historical-report" aria-label={`Laporan Kas Historis ${monthName}`}>
+      <section className="sheet sheet-summary" aria-label="Laporan historis">
+        <div className="doc-body">
+          <div className="doc-title">
+            <p className="eyebrow">Arsip workbook lama</p>
+            <h2>LAPORAN KAS HISTORIS</h2>
+            <p>Periode : {formatReportDate(report.period.startDate)} - {formatReportDate(report.period.endDate)}</p>
+          </div>
+          <p className="historical-report-notice">{report.notice}</p>
+          <table className="lap">
+            <caption>Saldo Workbook</caption>
+            <thead><tr><th scope="col">Akun</th><th scope="col" className="amt">Saldo Awal</th><th scope="col" className="amt">Penerimaan</th><th scope="col" className="amt">Pengeluaran</th><th scope="col" className="amt">Saldo Akhir</th></tr></thead>
+            <tbody>
+              {report.accounts.map((account) => (
+                <tr key={account.accountKey}>
+                  <th scope="row">{account.label}</th>
+                  <td className="amt">{money(account.openingBalanceSen)}</td>
+                  <td className="amt">{money(account.workbookIncomeSen)}</td>
+                  <td className="amt">{money(account.workbookExpenseSen)}</td>
+                  <td className="amt">{money(account.closingBalanceSen)}</td>
+                </tr>
+              ))}
+              <tr className="total"><th scope="row">Total</th><td className="amt">{money(report.accounts.reduce((sum, row) => sum + row.openingBalanceSen, 0))}</td><td className="amt">{money(report.accounts.reduce((sum, row) => sum + row.workbookIncomeSen, 0))}</td><td className="amt">{money(report.accounts.reduce((sum, row) => sum + row.workbookExpenseSen, 0))}</td><td className="amt">{money(report.accounts.reduce((sum, row) => sum + row.closingBalanceSen, 0))}</td></tr>
+            </tbody>
+          </table>
+          <HistoricalRowsTable caption="Penerimaan" rows={report.incomeRows} emptyText="Tidak ada penerimaan pada periode workbook ini." />
+          <HistoricalRowsTable caption="Pengeluaran" rows={report.expenseRows} emptyText="Tidak ada pengeluaran pada periode workbook ini." />
+          <HistoricalRowsTable caption="Pemindahan Dana Internal" rows={report.transferRows} emptyText="Tidak ada pemindahan dana pada periode workbook ini." transfer />
+          <table className="lap detail long">
+            <caption>Detail Pengeluaran Workbook</caption>
+            <thead><tr><th scope="col" className="date">Tanggal</th><th scope="col">Keterangan</th><th scope="col" className="amt">Jumlah</th></tr></thead>
+            <tbody>
+              {report.expenseDetails.length === 0 && <tr className="empty"><td className="date" /><td colSpan={2}>Tidak ada detail pengeluaran pada periode workbook ini.</td></tr>}
+              {report.expenseDetails.map((expense, index) => (
+                <tr key={`${expense.detailDate ?? 'tanpa-tanggal'}-${index}`}>
+                  <td className="date">{expense.detailDate ? detailDate(expense.detailDate) : '—'}</td>
+                  <td>{expense.description}</td>
+                  <td className="amt">{expense.amountSen === null ? '—' : money(expense.amountSen)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {report.verdict !== 'ready' && (
+            <p className="crosscheck screen-only">Catatan review impor: {report.reviewCounts.flags} flag, {report.reviewCounts.unmatchedTransfers} transfer belum berpasangan, {report.reviewCounts.ambiguousTransfers} transfer ambigu. Angka tetap ditampilkan persis seperti workbook.</p>
+          )}
+        </div>
+      </section>
+    </article>
+  );
+}
+
+function HistoricalRowsTable({ caption, rows, emptyText, transfer = false }: { caption: string; rows: HistoricalCashReportRow[]; emptyText: string; transfer?: boolean }) {
+  return (
+    <table className="lap">
+      <caption>{caption}</caption>
+      <thead><tr><th scope="col" className="no">No</th><th scope="col">Akun</th><th scope="col">Keterangan</th><th scope="col" className="amt">Jumlah</th></tr></thead>
+      <tbody>
+        {rows.length === 0 && <tr className="empty"><td className="no" /><td colSpan={3}>{emptyText}</td></tr>}
+        {rows.map((row, index) => (
+          <tr key={`${row.accountKey}-${row.transactionDate ?? 'periode'}-${index}`}>
+            <td className="no">{index + 1}</td>
+            <td>{row.accountLabel}{transfer && row.transferDirection ? ` (${row.transferDirection === 'in' ? 'masuk' : 'keluar'})` : ''}</td>
+            <td>{row.transactionDate ? `${detailDate(row.transactionDate)} - ` : ''}{row.description}</td>
+            <td className="amt">{money(row.amountSen)}</td>
+          </tr>
+        ))}
+        <tr className="total"><th scope="row" colSpan={3}>Total {caption}</th><td className="amt">{money(rows.reduce((sum, row) => sum + row.amountSen, 0))}</td></tr>
+      </tbody>
+    </table>
   );
 }
 
