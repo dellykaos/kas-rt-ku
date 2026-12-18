@@ -133,6 +133,96 @@ describe('autentikasi bendahara', () => {
     close();
   }, 15000);
 
+  it('memakai elemen terakhir X-Forwarded-For dari proxy tepercaya untuk bucket IP login', async () => {
+    const { app, close } = makeApp();
+    await app.request('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: 'passphrase-rt-1' })
+    });
+    const originalTrustProxyIps = process.env.TRUST_PROXY_IPS;
+    process.env.TRUST_PROXY_IPS = '192.0.2.10';
+    const connectionEnv = {
+      incoming: {
+        socket: {
+          remoteAddress: '192.0.2.10',
+          remotePort: 41000,
+          remoteFamily: 'IPv4'
+        }
+      }
+    };
+
+    try {
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        const response = await app.request('/api/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-forwarded-for': `203.0.113.${attempt}, 198.51.100.99` },
+          body: JSON.stringify({ username: 'ab', passphrase: 'salah-total' })
+        }, connectionEnv);
+        expect(response.status).toBe(401);
+      }
+
+      const limited = await app.request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.200, 198.51.100.99' },
+        body: JSON.stringify({ username: 'bendahara', passphrase: 'passphrase-rt-1' })
+      }, connectionEnv);
+      expect(limited.status).toBe(429);
+    } finally {
+      if (originalTrustProxyIps === undefined) {
+        delete process.env.TRUST_PROXY_IPS;
+      } else {
+        process.env.TRUST_PROXY_IPS = originalTrustProxyIps;
+      }
+      close();
+    }
+  }, 15000);
+
+  it('tetap memakai X-Forwarded-For satu elemen dari proxy tepercaya apa adanya', async () => {
+    const { app, close } = makeApp();
+    await app.request('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: 'passphrase-rt-1' })
+    });
+    const originalTrustProxyIps = process.env.TRUST_PROXY_IPS;
+    process.env.TRUST_PROXY_IPS = '192.0.2.10';
+    const connectionEnv = {
+      incoming: {
+        socket: {
+          remoteAddress: '192.0.2.10',
+          remotePort: 41000,
+          remoteFamily: 'IPv4'
+        }
+      }
+    };
+
+    try {
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        const response = await app.request('/api/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.99' },
+          body: JSON.stringify({ username: 'ab', passphrase: 'salah-total' })
+        }, connectionEnv);
+        expect(response.status).toBe(401);
+      }
+
+      const limited = await app.request('/api/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.99' },
+        body: JSON.stringify({ username: 'bendahara', passphrase: 'passphrase-rt-1' })
+      }, connectionEnv);
+      expect(limited.status).toBe(429);
+    } finally {
+      if (originalTrustProxyIps === undefined) {
+        delete process.env.TRUST_PROXY_IPS;
+      } else {
+        process.env.TRUST_PROXY_IPS = originalTrustProxyIps;
+      }
+      close();
+    }
+  }, 15000);
+
   it('menolak body login di atas 16 KB dengan 413 sebelum verifikasi argon2', async () => {
     const { app, close } = makeApp();
     await app.request('/api/auth/setup', {

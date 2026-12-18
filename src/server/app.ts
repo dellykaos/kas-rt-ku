@@ -2216,7 +2216,9 @@ function hashToken(token: string): string {
 function clientKey(c: Context): string {
   const remoteAddress = connectionAddress(c);
   if (isTrustedProxy(remoteAddress)) {
-    return c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || remoteAddress;
+    const forwardedFor = c.req.header('x-forwarded-for');
+    const hops = forwardedFor?.split(',') ?? [];
+    return hops[hops.length - 1]?.trim() || remoteAddress;
   }
   return remoteAddress;
 }
