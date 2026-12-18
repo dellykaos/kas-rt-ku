@@ -44,7 +44,7 @@ const sessionMaxAgeSeconds = 30 * 24 * 60 * 60;
 const loginWindowMs = 60_000;
 const loginUsernameMaxAttempts = 5;
 const loginIpMaxAttempts = 30;
-const throttleMaxKeys = 10_000;
+const defaultThrottleMaxKeys = 10_000;
 const maxLoginRequestBytes = 16 * 1024;
 const dummyPassphraseHash = '$argon2id$v=19$m=65536,t=3,p=4$3Xsx/7PnZjcERr14bWTGSQ$FAIm9u2RB/mambseg6UnXrH66QzDXHaYVU9s3/wurYA';
 
@@ -54,9 +54,19 @@ type Variables = {
   user: UserRow;
 };
 
-export function createApp({ db, clientRoot, now }: { db: AppDatabase; clientRoot?: string; now?: () => Date }) {
+export function createApp({
+  db,
+  clientRoot,
+  now,
+  throttleMaxKeys
+}: {
+  db: AppDatabase;
+  clientRoot?: string;
+  now?: () => Date;
+  throttleMaxKeys?: number;
+}) {
   const app = new Hono();
-  app.route('/api', createApi(db, { now }));
+  app.route('/api', createApi(db, { now, throttleMaxKeys }));
   if (clientRoot) {
     app.use('*', serveStatic({ root: clientRoot }));
     app.get('*', serveStatic({ path: join(clientRoot, 'index.html') }));
@@ -64,8 +74,9 @@ export function createApp({ db, clientRoot, now }: { db: AppDatabase; clientRoot
   return app;
 }
 
-export function createApi(db: AppDatabase, options: { now?: () => Date } = {}) {
+export function createApi(db: AppDatabase, options: { now?: () => Date; throttleMaxKeys?: number } = {}) {
   const now = options.now ?? (() => new Date());
+  const throttleMaxKeys = options.throttleMaxKeys ?? defaultThrottleMaxKeys;
   const api = new Hono<{ Variables: Variables }>();
   const loginAttemptsByIp = createAttemptLimiter({
     windowMs: loginWindowMs,

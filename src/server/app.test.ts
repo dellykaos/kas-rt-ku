@@ -213,6 +213,64 @@ describe('autentikasi bendahara', () => {
     }
   });
 
+  it('menutup target baru dengan 429 saat bucket username dan IP sama-sama jenuh', async () => {
+    const database = createDatabase(':memory:');
+    const app = createApp({ db: database.db, throttleMaxKeys: 1 });
+    await app.request('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: 'passphrase-rt-1' })
+    });
+    const fillerEnv = {
+      incoming: {
+        socket: {
+          remoteAddress: '192.0.2.10',
+          remotePort: 41000,
+          remoteFamily: 'IPv4'
+        }
+      }
+    };
+    const newIpEnv = {
+      incoming: {
+        socket: {
+          remoteAddress: '198.51.100.20',
+          remotePort: 41001,
+          remoteFamily: 'IPv4'
+        }
+      }
+    };
+    const filler = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'fiktif0001', passphrase: 'salah-total' })
+    }, fillerEnv);
+    expect(filler.status).toBe(401);
+
+    const mutableArgon2 = argon2 as unknown as { verify: (hash: string, password: string) => Promise<boolean> };
+    const originalVerify = mutableArgon2.verify;
+    let verifyCalls = 0;
+    mutableArgon2.verify = async (hash: string, password: string) => {
+      verifyCalls += 1;
+      return originalVerify(hash, password);
+    };
+
+    try {
+      for (const env of [fillerEnv, newIpEnv]) {
+        const target = await app.request('/api/auth/login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ username: 'bendahara', passphrase: 'passphrase-rt-1' })
+        }, env);
+        expect(target.status).toBe(429);
+        expect(await target.json()).toEqual({ error: 'Terlalu banyak percobaan masuk. Coba lagi satu menit kemudian.' });
+      }
+      expect(verifyCalls).toBe(0);
+    } finally {
+      mutableArgon2.verify = originalVerify;
+      database.close();
+    }
+  }, 15000);
+
   it('login sukses membersihkan penghitung throttle username', async () => {
     const { app, close } = makeApp();
     await app.request('/api/auth/setup', {

@@ -8,12 +8,22 @@ type AttemptLimiterOptions = {
   windowMs: number;
   maxAttempts: number;
   maxKeys: number;
+  sweepIntervalMs?: number;
   now?: () => number;
+  onSweep?: () => void;
 };
 
-export function createAttemptLimiter({ windowMs, maxAttempts, maxKeys, now }: AttemptLimiterOptions): AttemptLimiter {
+export function createAttemptLimiter({
+  windowMs,
+  maxAttempts,
+  maxKeys,
+  sweepIntervalMs = 1_000,
+  now,
+  onSweep
+}: AttemptLimiterOptions): AttemptLimiter {
   const currentTime = now ?? (() => Date.now());
   const attemptsByKey = new Map<string, number[]>();
+  let lastSweepMs: number | null = null;
 
   const pruneKey = (key: string, nowMs: number): number[] => {
     const existing = attemptsByKey.get(key);
@@ -33,11 +43,29 @@ export function createAttemptLimiter({ windowMs, maxAttempts, maxKeys, now }: At
     for (const key of Array.from(attemptsByKey.keys())) {
       pruneKey(key, nowMs);
     }
+    lastSweepMs = nowMs;
+    onSweep?.();
+  };
+
+  const sweepIfDue = (nowMs: number): void => {
+    if (attemptsByKey.size >= maxKeys
+      && (lastSweepMs === null || nowMs - lastSweepMs >= sweepIntervalMs)) {
+      sweepExpiredKeys(nowMs);
+    }
   };
 
   return {
     isLimited(key: string): boolean {
-      return pruneKey(key, currentTime()).length >= maxAttempts;
+      const nowMs = currentTime();
+      const attempts = pruneKey(key, nowMs);
+      if (attempts.length >= maxAttempts) {
+        return true;
+      }
+      if (!attemptsByKey.has(key) && attemptsByKey.size >= maxKeys) {
+        sweepIfDue(nowMs);
+        return attemptsByKey.size >= maxKeys;
+      }
+      return false;
     },
 
     record(key: string): void {
@@ -45,7 +73,7 @@ export function createAttemptLimiter({ windowMs, maxAttempts, maxKeys, now }: At
       const attempts = pruneKey(key, nowMs);
       if (!attemptsByKey.has(key)) {
         if (attemptsByKey.size >= maxKeys) {
-          sweepExpiredKeys(nowMs);
+          sweepIfDue(nowMs);
         }
         if (attemptsByKey.size >= maxKeys) {
           return;
