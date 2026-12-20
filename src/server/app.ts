@@ -66,6 +66,13 @@ export function createApp({
   throttleMaxKeys?: number;
 }) {
   const app = new Hono();
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('X-Frame-Options', 'DENY');
+    c.header('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'");
+    c.header('Referrer-Policy', 'no-referrer');
+  });
   app.route('/api', createApi(db, { now, throttleMaxKeys }));
   if (clientRoot) {
     app.use('*', serveStatic({ root: clientRoot }));

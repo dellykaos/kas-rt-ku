@@ -125,6 +125,7 @@ pnpm build
 
 # browser end-to-end; sekali per mesin: pnpm exec playwright install chromium
 pnpm test:e2e
+pnpm test:e2e:security
 ```
 
 ## Deploy produksi ke VPS
@@ -168,12 +169,13 @@ Verifikasi pasca-deploy minimal:
 ```sh
 curl -fsS -o /dev/null -w '%{http_code}\n' https://kasrtku.nijmans.com
 curl -fsSI https://kasrtku.nijmans.com | grep -i '^cache-control:'
+curl -sI https://kasrtku.nijmans.com/
 ssh root@43.173.35.230 "docker ps --filter name=kas-rt-ku && ss -tlnp | grep -E ':(80|443|22)\b'"
 curl -fsS -o /dev/null -w '%{http_code}\n' https://nijmans.com
 curl -fsS -o /dev/null -w '%{http_code}\n' https://fx-dakol.nijmans.com
 ```
 
-Hasil yang diharapkan: host baru merespons 200 dengan TLS valid, endpoint sensitif memakai `Cache-Control: private, no-store` atau `no-store`, container aplikasi tidak memetakan port host, hanya port 80/443/22 yang listen publik, dan dua site lama tetap 200. Login produksi diverifikasi memakai kredensial lewat kanal aman; passphrase tidak ditulis ke issue, log, atau repo.
+Hasil yang diharapkan: host baru merespons 200 dengan TLS valid, endpoint sensitif memakai `Cache-Control: private, no-store` atau `no-store`, container aplikasi tidak memetakan port host, hanya port 80/443/22 yang listen publik, dan dua site lama tetap 200. Output `curl -sI https://<domain>/` juga harus memuat persis empat header keamanan berikut: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'`, dan `Referrer-Policy: no-referrer`. Login produksi diverifikasi memakai kredensial lewat kanal aman; passphrase tidak ditulis ke issue, log, atau repo.
 
 Migrasi database membuat dua artefak rollback penting:
 
