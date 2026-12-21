@@ -125,7 +125,7 @@ pnpm build
 
 # browser end-to-end; sekali per mesin: pnpm exec playwright install chromium
 pnpm test:e2e
-pnpm test:e2e:security
+pnpm test:e2e:production
 ```
 
 ## Deploy produksi ke VPS

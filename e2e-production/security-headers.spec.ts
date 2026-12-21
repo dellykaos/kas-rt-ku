@@ -1,12 +1,8 @@
-import { once } from 'node:events';
-import { existsSync, readdirSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { join, resolve } from 'node:path';
-import { serve } from '@hono/node-server';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { createApp } from '../src/server/app.js';
-import { createDatabase } from '../src/server/db/index.js';
+import { closeServer, listen, startProductionAppServer, type ProductionAppServer } from './support/app-server.js';
 
 const expectedHeaders = {
   'x-content-type-options': 'nosniff',
@@ -16,9 +12,8 @@ const expectedHeaders = {
 } as const;
 const controlMarker = 'PRODUCTION_SECURITY_CONTROL_FRAME_LOADED';
 
-let appServer: Server | null = null;
+let productionServer: ProductionAppServer | null = null;
 let helperServer: Server | null = null;
-let closeDatabase: (() => void) | null = null;
 let appUrl = '';
 let helperUrl = '';
 
@@ -36,51 +31,9 @@ function helperHtml(target: string): string {
   return `<!doctype html><html><body><iframe id="app-frame" src="${escapeHtmlAttribute(target)}"></iframe><iframe id="control-frame" src="/control.html"></iframe></body></html>`;
 }
 
-async function listen(server: Server): Promise<number> {
-  await new Promise<void>((resolvePromise, rejectPromise) => {
-    server.once('error', rejectPromise);
-    server.listen(0, '127.0.0.1', () => resolvePromise());
-  });
-  const address = server.address() as AddressInfo | string | null;
-  if (!address || typeof address === 'string') {
-    throw new Error('Port server tes tidak tersedia.');
-  }
-  return address.port;
-}
-
-async function closeServer(server: Server | null) {
-  if (!server) return;
-  await new Promise<void>((resolvePromise, rejectPromise) => {
-    server.close((error) => error ? rejectPromise(error) : resolvePromise());
-    (server as Server & { closeAllConnections?: () => void }).closeAllConnections?.();
-  });
-}
-
 test.beforeAll(async () => {
-  const clientRoot = resolve(process.cwd(), 'dist/client');
-  if (!existsSync(join(clientRoot, 'index.html'))) {
-    throw new Error('dist/client belum ada. Jalankan pnpm build sebelum tes production.');
-  }
-
-  const database = createDatabase(':memory:');
-  closeDatabase = database.close;
-  const app = createApp({ db: database.db, clientRoot });
-  const setup = await app.request('/api/auth/setup', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ passphrase: 'passphrase-prod-security-fiktif' })
-  });
-  expect(setup.status).toBe(200);
-
-  appServer = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 }) as Server;
-  if (!appServer.listening) {
-    await once(appServer, 'listening');
-  }
-  const appAddress = appServer.address() as AddressInfo | string | null;
-  if (!appAddress || typeof appAddress === 'string') {
-    throw new Error('Port server production tes tidak tersedia.');
-  }
-  appUrl = `http://127.0.0.1:${appAddress.port}`;
+  productionServer = await startProductionAppServer({ passphrase: 'passphrase-prod-security-fiktif' });
+  appUrl = productionServer.appUrl;
 
   helperServer = createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
@@ -102,9 +55,8 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await closeServer(appServer);
+  await productionServer?.close();
   await closeServer(helperServer);
-  closeDatabase?.();
 });
 
 test('server production mengirim header keamanan pada HTML, aset build, fallback, dan API', async ({ request }) => {
