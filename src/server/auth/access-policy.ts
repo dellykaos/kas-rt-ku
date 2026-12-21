@@ -24,6 +24,7 @@ export const routePolicies: readonly RoutePolicy[] = [
   { method: 'GET', path: '/summary/cash', access: ALL },
   { method: 'GET', path: '/reports/monthly', access: ALL },
   { method: 'GET', path: '/reports/monthly.csv', access: ALL },
+  { method: 'GET', path: '/reports/historical', access: ALL },
 
   { method: 'GET', path: '/households', access: BR },
   { method: 'GET', path: '/households/:id/history', access: BR },

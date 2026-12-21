@@ -153,6 +153,107 @@ export const householdMonthlyHistory = sqliteTable('household_monthly_history', 
   check('household_monthly_history_month_check', sql`${table.billMonth} GLOB '????-??'`)
 ]);
 
+export const cashReportImportBatches = sqliteTable('cash_report_import_batches', {
+  id: text('id').primaryKey(),
+  contractVersion: integer('contract_version').notNull(),
+  inputFingerprint: text('input_fingerprint').notNull(),
+  resultFingerprint: text('result_fingerprint').notNull(),
+  targetFingerprint: text('target_fingerprint').notNull(),
+  manifestSha256: text('manifest_sha256').notNull(),
+  payloadHash: text('payload_hash').notNull(),
+  operatorLabel: text('operator_label').notNull(),
+  insertedPeriodCount: integer('inserted_period_count').notNull(),
+  insertedRowCount: integer('inserted_row_count').notNull(),
+  excludedRowCount: integer('excluded_row_count').notNull(),
+  insertedDetailRowCount: integer('inserted_detail_row_count').notNull(),
+  createdAt: text('created_at').notNull()
+});
+
+export const cashReportPeriods = sqliteTable('cash_report_periods', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  batchId: text('batch_id').notNull().references(() => cashReportImportBatches.id, { onDelete: 'restrict' }),
+  period: text('period').notNull(),
+  layout: text('layout', { enum: ['canonical_split', 'legacy_combined'] }).notNull(),
+  verdict: text('verdict', { enum: ['ready', 'review', 'blocked'] }).notNull(),
+  sourceSheetName: text('source_sheet_name').notNull(),
+  flagsJson: text('flags_json').notNull(),
+  transferPairCount: integer('transfer_pair_count').notNull().default(0),
+  unmatchedTransferCount: integer('unmatched_transfer_count').notNull().default(0),
+  ambiguousTransferCount: integer('ambiguous_transfer_count').notNull().default(0),
+  createdAt: text('created_at').notNull()
+}, (table) => [
+  uniqueIndex('cash_report_periods_period_unique').on(table.period),
+  check('cash_report_periods_period_check', sql`${table.period} GLOB '????-??'`),
+  check('cash_report_periods_layout_check', sql`${table.layout} IN ('canonical_split', 'legacy_combined')`),
+  check('cash_report_periods_verdict_check', sql`${table.verdict} IN ('ready', 'review', 'blocked')`)
+]);
+
+export const cashReportPeriodAccounts = sqliteTable('cash_report_period_accounts', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  periodId: integer('period_id').notNull().references(() => cashReportPeriods.id, { onDelete: 'cascade' }),
+  accountKey: text('account_key', { enum: ['bca', 'cash', 'legacy_combined'] }).notNull(),
+  openingBalanceSen: integer('opening_balance_sen').notNull(),
+  closingBalanceSen: integer('closing_balance_sen').notNull(),
+  workbookIncomeSen: integer('workbook_income_sen').notNull(),
+  workbookExpenseSen: integer('workbook_expense_sen').notNull(),
+  rowIncomeSen: integer('row_income_sen').notNull(),
+  rowExpenseSen: integer('row_expense_sen').notNull(),
+  transferInSen: integer('transfer_in_sen').notNull().default(0),
+  transferOutSen: integer('transfer_out_sen').notNull().default(0),
+  reconciliationStatus: text('reconciliation_status', { enum: ['pass', 'fail'] }).notNull(),
+  reconciliationDifferenceSen: integer('reconciliation_difference_sen').notNull()
+}, (table) => [
+  uniqueIndex('cash_report_period_accounts_period_account_unique').on(table.periodId, table.accountKey),
+  check('cash_report_period_accounts_key_check', sql`${table.accountKey} IN ('bca', 'cash', 'legacy_combined')`),
+  check('cash_report_period_accounts_reconciliation_check', sql`${table.reconciliationStatus} IN ('pass', 'fail')`)
+]);
+
+export const cashReportRows = sqliteTable('cash_report_rows', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  periodId: integer('period_id').notNull().references(() => cashReportPeriods.id, { onDelete: 'cascade' }),
+  batchId: text('batch_id').notNull().references(() => cashReportImportBatches.id, { onDelete: 'restrict' }),
+  rowKey: text('row_key').notNull(),
+  accountKey: text('account_key', { enum: ['bca', 'cash', 'legacy_combined'] }).notNull(),
+  section: text('section').notNull(),
+  direction: text('direction', { enum: ['income', 'expense'] }).notNull(),
+  description: text('description').notNull(),
+  normalizedLabel: text('normalized_label').notNull(),
+  sourceCategoryKey: text('source_category_key').notNull(),
+  amountSen: integer('amount_sen').notNull(),
+  transactionDate: text('transaction_date'),
+  dateGranularity: text('date_granularity', { enum: ['day', 'period_aggregate'] }).notNull(),
+  isInternalTransfer: integer('is_internal_transfer', { mode: 'boolean' }).notNull().default(false),
+  transferDirection: text('transfer_direction'),
+  transferPairStatus: text('transfer_pair_status').notNull(),
+  transferPairId: text('transfer_pair_id'),
+  includedInTotalFormula: integer('included_in_total_formula', { mode: 'boolean' }).notNull().default(true),
+  flagsJson: text('flags_json').notNull(),
+  provenanceJson: text('provenance_json').notNull(),
+  createdAt: text('created_at').notNull()
+}, (table) => [
+  uniqueIndex('cash_report_rows_row_key_unique').on(table.rowKey),
+  check('cash_report_rows_amount_nonzero_check', sql`${table.amountSen} <> 0`),
+  check('cash_report_rows_account_key_check', sql`${table.accountKey} IN ('bca', 'cash', 'legacy_combined')`),
+  check('cash_report_rows_direction_check', sql`${table.direction} IN ('income', 'expense')`),
+  check('cash_report_rows_date_granularity_check', sql`${table.dateGranularity} IN ('day', 'period_aggregate')`)
+]);
+
+export const cashReportDetailRows = sqliteTable('cash_report_detail_rows', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  periodId: integer('period_id').notNull().references(() => cashReportPeriods.id, { onDelete: 'cascade' }),
+  batchId: text('batch_id').notNull().references(() => cashReportImportBatches.id, { onDelete: 'restrict' }),
+  rowKey: text('row_key').notNull(),
+  detailDate: text('detail_date'),
+  description: text('description').notNull(),
+  amountSen: integer('amount_sen'),
+  dateInPeriod: integer('date_in_period', { mode: 'boolean' }),
+  flagsJson: text('flags_json').notNull(),
+  provenanceJson: text('provenance_json').notNull(),
+  createdAt: text('created_at').notNull()
+}, (table) => [
+  uniqueIndex('cash_report_detail_rows_row_key_unique').on(table.rowKey)
+]);
+
 export const bankImports = sqliteTable('bank_imports', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   autoCount: integer('auto_count').notNull().default(0),
