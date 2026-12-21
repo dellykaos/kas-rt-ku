@@ -143,9 +143,6 @@ test('PWA offline memuat shell dari service worker dan kontrol tanpa service wor
     const controlPage = await controlContext.newPage();
     await controlPage.goto(appUrl);
     await expect(controlPage.getByRole('heading', { name: 'Masuk ke Kas RT-ku' })).toBeVisible();
-    const cdp = await controlContext.newCDPSession(controlPage);
-    await cdp.send('Network.enable');
-    await cdp.send('Network.clearBrowserCache');
     await controlContext.setOffline(true);
     await expect(controlPage.reload()).rejects.toThrow('ERR_INTERNET_DISCONNECTED');
   } finally {
