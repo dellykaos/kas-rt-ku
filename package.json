@@ -12,7 +12,7 @@
     "db:generate": "drizzle-kit generate",
     "test:e2e": "playwright test",
     "seed:demo": "tsx scripts/seed-demo.ts",
-    "test:e2e:security": "pnpm build && playwright test --config playwright.security.config.ts"
+    "test:e2e:production": "pnpm build && playwright test --config playwright.production.config.ts"
   },
   "keywords": [],
   "author": "",
